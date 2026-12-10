@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engineer Workbench | Cassidy Prime Tech</title><meta name="robots" content="noindex,nofollow">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/style.css"></head>
+<body><header><div class="wrap"><a class="brand" href="/"><img src="/logo.png" alt="">CASSIDY PRIME · WORKBENCH</a><span id="who"></span></div></header>
+<div class="wrap" id="v"></div>
+<script type="module">
+import {$,h,api,fmt,tag,msg} from "/app.js";
+const v=$("#v");let T=[],CL=[];
+const ST=["new","in_progress","resolved","reopened","closed"],PR=["P1","P2","P3","P4"];
+function login(){const em=h("input",{type:"email",required:true,autocomplete:"username"}),pw=h("input",{type:"password",required:true,autocomplete:"current-password"}),o=h("div");
+  v.replaceChildren(h("form",{class:"card",style:"max-width:420px;margin:48px auto",async onsubmit(e){e.preventDefault();try{await api("admin/login","POST",{email:em.value,password:pw.value});boot()}catch(x){o.replaceChildren(msg("err",x.message))}}},
+    h("h2",{},"Engineer sign in"),h("label",{},"Email"),em,h("label",{style:"margin-top:12px"},"Password"),pw,o,h("p",{},h("button",{class:"btn"},"Sign in"))))}
+async function boot(){try{const me=await api("admin/me");$("#who").replaceChildren(me.email+" ",h("button",{class:"btn sec",async onclick(){await api("admin/logout","POST",{});location.reload()}},"Sign out"));await load();show("tickets")}catch(x){if(x.status===401)login();else v.replaceChildren(msg("err",x.message))}}
+async function load(){[T,CL]=await Promise.all([api("admin/tickets"),api("admin/clients")])}
+let cur="tickets";
+function show(n){cur=n;const tabs=h("div",{class:"tabs"},[["tickets","Dispatch queue"],["clients","Client CRM"],["audit","Audit log"]].map(([k,l])=>h("button",{class:k===n?"on":"",async onclick(){await load();show(k)}},l)));
+  v.replaceChildren(tabs,n==="tickets"?tickets():n==="clients"?clients():h("div",{id:"au"},"Loading…"));if(n==="audit")audit()}
+function tickets(){const open=T.filter(t=>t.status!=="closed"&&t.status!=="resolved"),now=Date.now(),br=open.filter(t=>new Date(t.slaDue)<now).length,rated=T.filter(t=>t.csat),avg=rated.length?(rated.reduce((a,t)=>a+t.csat.rating,0)/rated.length).toFixed(1):"–";
+  const st=(b,s)=>h("div",{class:"card stat"},h("b",{},b),h("span",{},s)),f=h("select",{onchange(){draw()}},h("option",{value:""},"All statuses"),ST.map(s=>h("option",{value:s},s))),body=h("tbody");
+  const draw=()=>body.replaceChildren(...T.filter(t=>!f.value||t.status===f.value).map(t=>{const late=t.status!=="closed"&&t.status!=="resolved"&&new Date(t.slaDue)<now;
+    return h("tr",{class:"row",onclick(){detail(t)}},h("td",{},t.id),h("td",{},t.priority),h("td",{},t.title,h("div",{style:"color:var(--muted)"},t.name+" · "+(t.company||t.email))),h("td",{},tag(t.status)),h("td",{style:late?"color:var(--err)":""},fmt(t.slaDue)+(late?" (breached)":"")),h("td",{},t.assignee||"–"))}));draw();
+  return h("div",{},h("div",{class:"grid"},st(T.length,"total tickets"),st(open.length,"open"),st(br,"SLA breached"),st(avg,"avg CSAT")),f,h("div",{class:"card scroll"},h("table",{},h("thead",{},h("tr",{},["Ticket","Pri","Issue","Status","SLA due","Engineer"].map(x=>h("th",{},x)))),body)),T.length?null:h("p",{},"No tickets yet."))}
+function detail(t){const s=h("select",{},ST.map(x=>h("option",{value:x,selected:x===t.status},x))),p=h("select",{},PR.map(x=>h("option",{value:x,selected:x===t.priority},x))),a=h("input",{value:t.assignee||""}),hr=h("input",{type:"number",step:"0.25",min:"0",placeholder:"0"}),n=h("textarea",{rows:3}),pub=h("input",{type:"checkbox",style:"width:auto"}),o=h("div");
+  v.replaceChildren(h("button",{class:"btn sec",onclick(){show("tickets")}},"← Back"),h("div",{class:"card",style:"margin-top:16px"},h("h2",{},t.id+": "+t.title),h("p",{},t.name+" · "+t.email+(t.phone?" · "+t.phone:"")+(t.company?" · "+t.company:"")+" · "+t.location),h("p",{},t.category+" · logged "+fmt(t.created)+" · "+t.hours+"h logged"),h("p",{style:"white-space:pre-wrap"},t.description),
+    t.csat?h("p",{},"CSAT: "+t.csat.rating+"/5"+(t.csat.comment?" · "+t.csat.comment:"")):null,
+    t.phone?h("a",{class:"btn sec",href:"https://wa.me/"+t.phone.replace(/\D/g,"").replace(/^0/,"27")+"?text="+encodeURIComponent("Update on "+t.id+": "),target:"_blank",rel:"noopener"},"WhatsApp client"):null),
+    h("div",{class:"card"},h("h3",{},"Update"),h("div",{class:"fg"},h("div",{},h("label",{},"Status"),s),h("div",{},h("label",{},"Priority"),p),h("div",{},h("label",{},"Assignee"),a),h("div",{},h("label",{},"Add hours"),hr)),h("label",{},"Note"),n,h("label",{style:"margin-top:8px"},pub," Visible to client"),o,
+      h("p",{},h("button",{class:"btn",async onclick(){try{const u=await api("admin/tickets/"+t.id,"PATCH",{status:s.value,priority:p.value,assignee:a.value,addHours:hr.value,note:n.value,notePublic:pub.checked});Object.assign(t,u);detail(t);}catch(x){o.replaceChildren(msg("err",x.message))}}},"Save changes"))),
+    h("div",{class:"card"},h("h3",{},"Timeline"),h("ul",{class:"tl"},t.timeline.slice().reverse().map(e=>h("li",{class:e.public?"":"int"},e.text,h("small",{},fmt(e.at)+" · "+e.by+(e.public?"":" · internal"))))))) }
+function clients(){return h("div",{class:"card scroll"},h("table",{},h("thead",{},h("tr",{},["Client","Company","Contact","Tickets","Avg CSAT","Since"].map(x=>h("th",{},x)))),h("tbody",{},CL.map(c=>{const r=T.filter(t=>t.email===c.email&&t.csat).map(t=>t.csat.rating);return h("tr",{},h("td",{},c.name),h("td",{},c.company||"–"),h("td",{},c.email,h("div",{style:"color:var(--muted)"},c.phone||"")),h("td",{},c.tickets.length),h("td",{},r.length?(r.reduce((a,b)=>a+b)/r.length).toFixed(1):"–"),h("td",{},fmt(c.firstSeen)))}))),CL.length?null:h("p",{},"No clients yet."))}
+async function audit(){const d=await api("admin/audit"),b=$("#au");b.replaceChildren(h("div",{class:"card scroll"},h("table",{},h("thead",{},h("tr",{},["When","Who","Action","Target","Detail"].map(x=>h("th",{},x)))),h("tbody",{},d.map(e=>h("tr",{},h("td",{},fmt(e.at)),h("td",{},e.who),h("td",{},e.action),h("td",{},e.target),h("td",{},e.detail)))))))}
+boot();
+</script></body></html>

@@ -1,0 +1,53 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Log or Track a Ticket | Cassidy Prime Tech</title><meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/style.css"></head>
+<body><header><div class="wrap"><a class="brand" href="/"><img src="/logo.png" alt="">CASSIDY PRIME TECH</a><a href="/admin.html">Engineer login</a></div></header>
+<div class="wrap" style="max-width:820px"><div class="tabs"><button id="t1" class="on">Log a ticket</button><button id="t2">Track a ticket</button></div><div id="v"></div></div>
+<script type="module">
+import {$,h,api,fmt,tag,stars,msg} from "/app.js";
+const CATS=["Microsoft 365 & Exchange","Azure / GCP Cloud","Network / VPN / Firewall","Cybersecurity & EDR","Endpoint / Hardware & OS","Active Directory / Entra ID"];
+const LOCS=["Sandton CBD","Rosebank","Midrand / Waterfall","Fourways / Bryanston","Pretoria / Centurion","Johannesburg CBD","Cape Town","Durban / Umhlanga","Remote / Work-From-Home"];
+const v=$("#v"),t1=$("#t1"),t2=$("#t2");
+const opt=a=>a.map(x=>h("option",{},x));
+const field=(l,el)=>h("div",{},h("label",{},l),el);
+function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2);v.replaceChildren(n==1?logForm():trackForm(pre));history.replaceState(null,"",n==1?"#log":"#track")}
+t1.onclick=()=>tab(1);t2.onclick=()=>tab(2);
+
+function logForm(){
+  const f={};const mk=(k,l,t="text",req=true)=>field(l,f[k]=h("input",{type:t,required:req,maxlength:140}));
+  f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard (8h)","P1|Critical outage (30 min)","P2|High (2h)","P4|Low (24h)"].map(x=>x.split("|")[1])));
+  const pr={"Standard (8h)":"P3","Critical outage (30 min)":"P1","High (2h)":"P2","Low (24h)":"P4"};
+  f.description=h("textarea",{rows:5,required:true,maxlength:3000});const out=h("div"),hp=h("input",{class:"hp",name:"website",tabindex:-1,autocomplete:"off","aria-hidden":true});
+  const btn=h("button",{class:"btn"},"Submit ticket");
+  const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();btn.disabled=true;out.replaceChildren();
+    try{const d=await api("tickets","POST",{name:f.name.value,email:f.email.value,phone:f.phone.value,company:f.company.value,location:f.location.value,category:f.category.value,priority:pr[f.priority.value],title:f.title.value,description:f.description.value,website:hp.value});
+      v.replaceChildren(h("div",{class:"card"},h("h2",{},"Ticket logged: "+d.id),h("p",{},"Keep this number. You will need it with your email to track progress. Response target: "+fmt(d.slaDue)+"."),h("button",{class:"btn",onclick(){tab(2,{id:d.id,email:f.email.value})}},"Track this ticket")));
+    }catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},
+    h("h2",{},"Log a support ticket"),h("div",{class:"fg"},mk("name","Your name"),mk("email","Email","email"),mk("phone","Phone / WhatsApp","tel",false),mk("company","Company",undefined,false)),
+    h("div",{class:"fg"},field("Location",f.location),field("Issue category",f.category),field("Urgency",f.priority)),
+    h("div",{class:"fg"},mk("title","Short summary")),field("Describe the problem",f.description),hp,out,h("p",{},btn));
+  return form}
+
+function trackForm(pre={}){
+  const id=h("input",{required:true,placeholder:"CPT-2026-8041",value:pre.id||""}),em=h("input",{type:"email",required:true,value:pre.email||""}),out=h("div");
+  const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();out.replaceChildren();try{out.replaceChildren(view(await api("track","POST",{id:id.value,email:em.value}),id.value,em.value))}catch(x){out.replaceChildren(msg("err",x.message))}}},
+    h("h2",{},"Track a ticket"),h("div",{class:"fg"},field("Ticket ID",id),field("Email used on the ticket",em)),h("button",{class:"btn"},"Look up"));
+  const w=h("div",{},form,out);if(pre.id)form.requestSubmit();return w}
+
+const BAN={new:["Queued for triage","#06b6d4"],in_progress:["Engineer working on it","#f59e0b"],resolved:["Successfully resolved","#10b981"],reopened:["Reopened and re-dispatched","#ef4444"],closed:["Resolution confirmed and verified","#10b981"]};
+function view(t,id,email){
+  const [bt,bc]=BAN[t.status],ban=h("div",{class:"banner"},h("h3",{},bt),h("div",{},t.id+" · "+t.priority+" · "+t.category));ban.style.setProperty("--c",bc);
+  const box=h("div",{class:"card"},h("div",{style:"display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"},h("h2",{},t.title),tag(t.status)),ban,
+    h("p",{},t.name+(t.company?" · "+t.company:"")+" · "+t.location),
+    t.status==="new"||t.status==="in_progress"||t.status==="reopened"?h("p",{},"SLA target: ",h("b",{},fmt(t.slaDue)),t.assignee?" · Engineer: "+t.assignee:""):null,
+    t.reopenCount?h("p",{},"Reopened "+t.reopenCount+" time(s)."):null);
+  const refresh=async()=>{try{box.replaceWith(view(await api("track","POST",{id,email}),id,email))}catch(x){box.append(msg("err",x.message))}};
+  if(t.status==="resolved"){let r=0;const c=h("textarea",{rows:2,placeholder:"Comments (optional)"}),why=h("textarea",{rows:2,placeholder:"What is still not working?"}),o=h("div");
+    box.append(h("h3",{},"Is everything working?"),h("p",{},"Please confirm the fix and rate our service."),stars(n=>r=n),c,
+      h("p",{},h("button",{class:"btn",async onclick(){try{await api("respond","POST",{id,email,action:"confirm",rating:r,comment:c.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Confirm resolution")),
+      h("h3",{},"Still broken?"),why,h("p",{},h("button",{class:"btn bad",async onclick(){try{await api("respond","POST",{id,email,action:"reopen",reason:why.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Reopen ticket")),o)}
+  if(t.status==="closed"&&t.csat)box.append(h("div",{class:"card cert"},h("h3",{},"Post-incident verification certificate"),h("p",{},`Ticket ${t.id} was resolved on ${fmt(t.resolvedAt)} and confirmed by ${t.name} on ${fmt(t.csat.at)} with a satisfaction rating of ${t.csat.rating}/5.`),h("p",{},"Issued by Cassidy Prime Tech (Pty) Ltd."),h("button",{class:"btn sec noprint",onclick(){print()}},"Print / save as PDF")));
+  box.append(h("h3",{},"Timeline"),h("ul",{class:"tl"},t.timeline.slice().reverse().map(e=>h("li",{},e.text,h("small",{},fmt(e.at)+" · "+e.by)))));
+  return box}
+tab(location.hash==="#track"?2:1);
+</script></body></html>

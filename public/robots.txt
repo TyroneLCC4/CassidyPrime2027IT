@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /admin.html
+Disallow: /portal.html
+Allow: /
+Sitemap: https://cassidyprime.co.za/sitemap.xml
