@@ -47,14 +47,9 @@ export default async (req) => {
       const d = { name: clip(b.name, 100), email: clip(b.email, 120).toLowerCase(), phone: clip(b.phone, 30), company: clip(b.company, 100), location: clip(b.location, 60), category: clip(b.category, 60), priority: SLA[b.priority] ? b.priority : "P3", title: clip(b.title, 140), description: clip(b.description, 3000) };
       if (!d.name || !/^\S+@\S+\.\S+$/.test(d.email) || !d.title || !d.description) return J({ error: "Please complete name, a valid email, a title and a description." }, 400);
       const now = new Date(), iso = now.toISOString(), yr = now.getFullYear();
-      let n = ((await T().get("_counter", { type: "json" })) || { n: 8040 }).n + 1, t;
-      for (let i = 0; i < 25; i++, n++) {
-        t = { ...d, id: `CPT-${yr}-${n}`, status: "new", created: iso, updated: iso, slaDue: new Date(now.getTime() + SLA[d.priority] * 60e3).toISOString(), assignee: "", hours: 0, reopenCount: 0, timeline: [{ at: iso, by: "System", public: true, text: "Ticket logged and queued for triage." }] };
-        const w = await T().setJSON(t.id, t, { onlyIfNew: true });
-        if (w.modified) break; t = null;
-      }
-      if (!t) return J({ error: "Could not allocate a ticket number, please retry." }, 503);
-      await T().setJSON("_counter", { n });
+      const id = `CPT-${yr}-${randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`;
+      const t = { ...d, id, status: "new", created: iso, updated: iso, slaDue: new Date(now.getTime() + SLA[d.priority] * 60e3).toISOString(), assignee: "", hours: 0, reopenCount: 0, timeline: [{ at: iso, by: "System", public: true, text: "Ticket logged and queued for triage." }] };
+      await T().setJSON(t.id, t);
       const c = (await C().get(d.email, { type: "json" })) || { email: d.email, firstSeen: iso, tickets: [] };
       Object.assign(c, { name: d.name, phone: d.phone || c.phone || "", company: d.company || c.company || "", location: d.location || c.location || "", tickets: [...c.tickets, t.id] });
       await C().setJSON(d.email, c);

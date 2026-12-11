@@ -29,7 +29,7 @@ function logForm(){
   return form}
 
 function trackForm(pre={}){
-  const id=h("input",{required:true,placeholder:"CPT-2026-8041",value:pre.id||""}),em=h("input",{type:"email",required:true,value:pre.email||""}),out=h("div");
+  const id=h("input",{required:true,placeholder:"CPT-2026-0123456789ABCDEF1234",value:pre.id||""}),em=h("input",{type:"email",required:true,value:pre.email||""}),out=h("div");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();out.replaceChildren();try{out.replaceChildren(view(await api("track","POST",{id:id.value,email:em.value}),id.value,em.value))}catch(x){out.replaceChildren(msg("err",x.message))}}},
     h("h2",{},"Track a ticket"),h("div",{class:"fg"},field("Ticket ID",id),field("Email used on the ticket",em)),h("button",{class:"btn"},"Look up"));
   const w=h("div",{},form,out);if(pre.id)form.requestSubmit();return w}
