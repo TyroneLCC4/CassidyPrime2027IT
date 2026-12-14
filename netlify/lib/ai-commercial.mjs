@@ -22,7 +22,7 @@ export const enabled=()=>process.env.AI_COMMERCIAL_ENABLED==="true";
 const active=(s,cid)=>validId(cid)&&s.companies[cid]&&!s.companies[cid].suspended;
 export async function createCompany(store,b,plans,now=new Date()){
  const name=clean(b.name),plan=b.plan;
- if(!name||!Object.hasOwn(plans,plan)||plan==="session")return fail("Enter a company name and valid recurring pilot plan.");
+ if(!name||!Object.hasOwn(plans,plan)||plan==="session")return fail("Enter a company name and valid pilot plan.");
  return change(store,s=>{if(Object.keys(s.companies).length>=200)return fail("Pilot company capacity reached.");const c={id:id(),name,plan,suspended:false,created:now.toISOString()};c.createdBy=clean(b.actor,150);s.companies[c.id]=c;return {ok:true,company:c}});
 }
 export async function setCompany(store,b){
@@ -42,18 +42,18 @@ export async function authenticate(store,token,plans,now=new Date()){
  if(!m||m.revoked||!(Date.parse(m.expires)>now.getTime())||!active(s,m.companyId)||!/^[a-f0-9]{64}$/.test(m.digest))return null;
  if(!timingSafeEqual(Buffer.from(m.digest,"hex"),Buffer.from(hash(match[2]),"hex")))return null;
  const c=s.companies[m.companyId],plan=plans[c.plan];if(!plan)return null;
- const extra=Object.values(s.orders).filter(o=>o.companyId===c.id&&o.state==="confirmed"&&o.period===month(now)).reduce((n,o)=>n+o.credits,0);
+ const extra=Object.values(s.orders).filter(o=>o.companyId===c.id&&o.kind!=="service"&&o.state==="confirmed"&&o.period===month(now)).reduce((n,o)=>n+o.credits,0);
  return {key:"company:"+c.id,name:c.name+" · "+plan.name,limit:plan.limit+extra,company:{id:c.id,name:c.name,plan:c.plan},member:{id:m.id,label:m.label,role:m.role||"support",expires:m.expires},periodKey:month(now)};
 }
 export async function requestCredits(store,a,b,now=new Date()){
  if(!a?.company||a.member.role!=="billing"||!integer(b.credits,1,10000))return fail("Only billing contacts can request 1–10,000 additional credits.");
  return change(store,s=>{if(!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false)return fail("Account inactive.");if(Object.keys(s.orders).length>=2000)return fail("Pilot order capacity reached.");
  if(Object.values(s.orders).filter(o=>o.companyId===a.company.id&&o.state==="requested").length>=5)return fail("Please wait for existing requests to be reviewed.");
- const o={id:id(),companyId:a.company.id,memberId:a.member.id,requestedCredits:b.credits,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
+ const o={id:id(),kind:"credits",companyId:a.company.id,memberId:a.member.id,requestedCredits:b.credits,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
 }
 export async function quoteOrder(store,b,now=new Date()){
  if(!validId(b.id)||!integer(b.credits,1,10000)||!integer(b.amountCents,1,100000000))return fail("Enter credits and an agreed positive ZAR amount in cents.");
- return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="requested"||!active(s,o.companyId))return fail("Request is no longer available.");
+ return change(store,s=>{const o=s.orders[b.id];if(!o||o.kind==="service"||o.state!=="requested"||!active(s,o.companyId))return fail("Request is no longer available.");
  Object.assign(o,{state:"quoted",credits:b.credits,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150)});return {ok:true,order:o}});
 }
 export async function confirmOrder(store,b,now=new Date()){
@@ -61,9 +61,9 @@ export async function confirmOrder(store,b,now=new Date()){
  const reference=b.reference.toUpperCase();
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="quoted"||!active(s,o.companyId))return fail("Only an active quoted request can be confirmed.");
  if(Object.values(s.orders).some(x=>x.reference===reference))return fail("Payment reference already used.");
- const period=month(now),total=Object.values(s.orders).filter(x=>x.companyId===o.companyId&&x.state==="confirmed"&&x.period===period).reduce((n,x)=>n+x.credits,0);
- if(total+o.credits>100000)return fail("Monthly pilot credit capacity reached.");
- Object.assign(o,{state:"confirmed",reference,period,confirmedAt:now.toISOString(),method:"manual-verification",confirmedBy:clean(b.actor,150)});return {ok:true,order:o}});
+ const period=month(now),total=Object.values(s.orders).filter(x=>x.companyId===o.companyId&&x.kind!=="service"&&x.state==="confirmed"&&x.period===period).reduce((n,x)=>n+x.credits,0);
+ if(o.kind!=="service"&&total+o.credits>100000)return fail("Monthly pilot credit capacity reached.");
+ Object.assign(o,{state:"confirmed",reference,period,confirmedAt:now.toISOString(),method:"manual-verification",...(o.kind==="service"?{fulfilment:"awaiting scheduling"}:{}),confirmedBy:clean(b.actor,150)});return {ok:true,order:o}});
 }
 export async function cancelOrder(store,b){return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||!["requested","quoted"].includes(o.state))return fail("Only pending requests can be cancelled.");o.state="cancelled";o.cancelledBy=clean(b.actor,150);return {ok:true}})}
 export async function recordCost(store,b){
@@ -76,6 +76,39 @@ export async function clientView(store,a){
 }
 export async function adminView(store,now=new Date()){
  const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
+ const creditReceiptsCents=orders.filter(o=>o.kind!=="service"&&o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
+ const serviceReceiptsCents=revenueCents-creditReceiptsCents;
  const cost=s.costs[period]?.amountCents??null;
- return {period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,verifiedCostCents:cost,contributionCents:cost===null?null:revenueCents-cost,paymentCollectionEnabled:false};
+ return {period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
+}
+
+export async function requestService(store,a,b,now=new Date()){
+ const summary=clean(b.summary,500),type=b.serviceType;
+ if(!a?.company||a.member.role!=="billing"||!["remote","onsite","project"].includes(type)||!summary)return fail("A billing contact must select a service and describe the request.");
+ return change(store,s=>{if(!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false)return fail("Account inactive.");
+ if(Object.keys(s.orders).length>=2000||Object.values(s.orders).filter(o=>o.companyId===a.company.id&&o.state==="requested").length>=5)return fail("Please wait for pending requests to be reviewed.");
+ const o={id:id(),kind:"service",companyId:a.company.id,memberId:a.member.id,serviceType:type,summary,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
+}
+export async function quoteService(store,b,now=new Date()){
+ const scope=clean(b.scope,500);
+ if(!validId(b.id)||!scope||!integer(b.amountCents,1,100000000))return fail("Enter agreed service scope and total ZAR amount in cents.");
+ return change(store,s=>{const o=s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="requested"||!active(s,o.companyId))return fail("Service request unavailable.");
+ Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150)});return {ok:true,order:o}});
+}
+export async function fulfilService(store,b){
+ return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="confirmed")return fail("Only confirmed services can be updated.");
+ const allowed={"awaiting scheduling":"scheduled",scheduled:"completed"};if(allowed[o.fulfilment]!==b.fulfilment)return fail("Invalid fulfilment transition.");
+ o.fulfilment=b.fulfilment;o.fulfilmentBy=clean(b.actor,150);return {ok:true}});
+}
+export async function beginSandbox(store,a,b){
+ return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];
+ if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||!o||o.companyId!==a.company.id||o.state!=="quoted"||!integer(o.amountCents,500,100000000))return fail("Only your own quoted order of at least R5 can be tested.");
+ o.state="sandbox_pending";o.sandboxStartedAt=new Date().toISOString();return {ok:true,order:o}});
+}
+export async function completeSandbox(store,notice){
+ return change(store,s=>{const o=validId(notice.id)&&s.orders[notice.id];
+ if(!o||o.amountCents!==notice.amountCents||!["sandbox_pending","sandbox_paid"].includes(o.state))return fail("Sandbox order or amount does not match.");
+ if(o.state==="sandbox_paid")return o.sandboxReference===notice.reference?{ok:true}:fail("Sandbox payment already recorded.");
+ if(Object.values(s.orders).some(x=>x.sandboxReference===notice.reference))return fail("Sandbox payment reference already used.");
+ o.state="sandbox_paid";o.sandboxReference=notice.reference;o.sandboxPaidAt=new Date().toISOString();return {ok:true}});
 }

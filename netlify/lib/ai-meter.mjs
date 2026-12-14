@@ -2,7 +2,7 @@ import * as commercial from "./ai-commercial.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
 // Pilot allowance policy; passes expire at the end of the UTC calendar month.
-export const plans=Object.freeze({session:{name:"AI troubleshooting pass",limit:15},standalone:{name:"AI support subscription",limit:100},essential:{name:"Essential IT",limit:150},professional:{name:"Professional IT",limit:400},managed:{name:"Managed IT",limit:1000}});
+export const plans=Object.freeze({payg:{name:"Pay as you use IT",limit:0},session:{name:"AI troubleshooting pass",limit:15},standalone:{name:"AI support subscription",limit:100},essential:{name:"Essential IT",limit:150},professional:{name:"Professional IT",limit:400},managed:{name:"Managed IT",limit:1000}});
 export const freeLimit=5;
 const hash=v=>createHash("sha256").update(v).digest("hex");
 const models={"gpt-6-luna":[0.1,0.5],"gpt-6.1-terra":[1,5],"gpt-6.2-sol":[2,10],"gpt-6.3-astra":[8,40]};
@@ -42,7 +42,7 @@ export async function validateToken(store,token,now=new Date()){
 }
 export const sessionCookie=(token,clear=false)=>"cpt_ai_access="+(clear?"":token)+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+(clear?0:2678400);
 export async function issue(store,plan,now=new Date()){
- if(!Object.hasOwn(plans,plan))return null;
+ if(!Object.hasOwn(plans,plan)||plan==="payg")return null;
  const id=randomBytes(12).toString("hex"),secret=randomBytes(32).toString("hex");
  const a={id,plan,digest:hash(secret),created:now.toISOString(),expires:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString(),revoked:false};
  const r=await store.set("pass/"+id,JSON.stringify(a),{onlyIfNew:true});

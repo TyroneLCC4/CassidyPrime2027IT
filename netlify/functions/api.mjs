@@ -1,3 +1,4 @@
+import * as payfast from "../lib/payfast.mjs";
 import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
@@ -97,13 +98,26 @@ export default async (req) => {
       return J({enabled:true,...await meter.status(store,a)});
     }
 
-    if ((r === "ai/account" && m === "GET") || (r === "ai/account/request" && m === "POST")) {
+    if(r==="payfast/itn"&&m==="POST"){
+      const c=payfast.config(req);
+      if(!c||!commercial.enabled()||!meter.enabled())return J({error:"Sandbox payments disabled."},503);
+      if(!req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return J({error:"Invalid notification."},400);
+      const n=payfast.parseNotification(await req.text(),c);
+      if(!n||!await payfast.sourceValid(req)||!await payfast.serverValid(n.str))return J({error:"Notification verification failed."},400);
+      const result=await commercial.completeSandbox(meter.storeFor(req),n);return J(result,result.ok?200:409);
+    }
+    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout"].includes(r) && m === "POST")) {
       if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
       if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       const store=meter.storeFor(req),a=await meter.access(store,req);
       if(!a?.company)return J({error:"Sign in with your company access credential."},401);
-      if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a)});
-      const result=await commercial.requestCredits(store,a,await body());return J(result,result.ok?201:400);
+      if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a),sandboxEnabled:!!payfast.config(req)});
+      const b=await body();
+      if(r==="ai/account/checkout"){
+        const c=payfast.config(req);if(!c)return J({error:"PayFast sandbox is not configured."},503);
+        const result=await commercial.beginSandbox(store,a,b);return result.ok?J(payfast.checkout(c,result.order)):J(result,400);
+      }
+      const result=r==="ai/account/service"?await commercial.requestService(store,a,b):await commercial.requestCredits(store,a,b);return J(result,result.ok?201:400);
     }
 
     if (r === "triage" && m === "POST") {
@@ -243,7 +257,7 @@ export default async (req) => {
         if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
         if(!meter.originOK(req))return J({error:"Invalid origin."},403);
         const b=await body(),store=meter.storeFor(req);b.actor=me.email;
-        const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
+        const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),quoteService:()=>commercial.quoteService(store,b),fulfilService:()=>commercial.fulfilService(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
         if(!Object.hasOwn(actions,b.action))return J({error:"Unknown action."},400);
         const result=await actions[b.action]();return J(result,result.ok?200:400);
       }
