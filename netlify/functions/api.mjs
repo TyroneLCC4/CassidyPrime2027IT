@@ -1,3 +1,4 @@
+import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
 import { getStore } from "@netlify/blobs";
@@ -87,13 +88,22 @@ export default async (req) => {
       const store=meter.storeFor(req);
       if(m==="POST"){
         const b=await body(),token=typeof b.token==="string"?b.token.trim():"";
-        const a=await meter.validateToken(store,token);
+        const a=token.startsWith("co.")?await commercial.authenticate(store,token,meter.plans):await meter.validateToken(store,token);
         if(!a)return J({error:"Access pass is invalid, expired or revoked."},401);
         return J({ok:true},200,{"set-cookie":meter.sessionCookie(token)});
       }
       const a=await meter.access(store,req);
       if(!a)return J({error:"Access pass has expired or been revoked. Sign out of paid access to use free support."},401);
       return J({enabled:true,...await meter.status(store,a)});
+    }
+
+    if ((r === "ai/account" && m === "GET") || (r === "ai/account/request" && m === "POST")) {
+      if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
+      if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
+      const store=meter.storeFor(req),a=await meter.access(store,req);
+      if(!a?.company)return J({error:"Sign in with your company access credential."},401);
+      if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a)});
+      const result=await commercial.requestCredits(store,a,await body());return J(result,result.ok?201:400);
     }
 
     if (r === "triage" && m === "POST") {
@@ -136,6 +146,7 @@ export default async (req) => {
         console.error("AI triage provider request failed:", providerResponse.status, providerData.error?.code || "provider_error");
         return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional.", code: providerFailure(providerResponse.status, providerData.error?.code) }, 502);
       }
+      try{await meter.recordProviderUsage(store,reservation,policy.model,providerData.usage)}catch{console.error("AI token usage recording failed")}
       const outputText = (providerData.output || [])
         .flatMap(item => item.content || [])
         .filter(item => item.type === "output_text" && typeof item.text === "string")
@@ -226,6 +237,17 @@ export default async (req) => {
       const me = adminOf(req); if (!me) return J({ error: "Not signed in." }, 401);
       if (r === "admin/me") return J({ email: me.email });
       if(r==="admin/ai-usage"&&m==="GET")return J(await meter.report(meter.storeFor(req)));
+      if(r==="admin/ai-commercial"&&!String(process.env.AI_COMMERCIAL_ADMIN_EMAILS||"").toLowerCase().split(",").map(x=>x.trim()).filter(Boolean).includes(String(me.email||"").toLowerCase()))return J({error:"Commercial management requires a designated commercial administrator."},403);
+      if(r==="admin/ai-commercial"&&m==="GET")return J({enabled:commercial.enabled(),...await commercial.adminView(meter.storeFor(req)),usage:await meter.report(meter.storeFor(req))});
+      if(r==="admin/ai-commercial"&&m==="POST"){
+        if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
+        if(!meter.originOK(req))return J({error:"Invalid origin."},403);
+        const b=await body(),store=meter.storeFor(req);b.actor=me.email;
+        const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
+        if(!Object.hasOwn(actions,b.action))return J({error:"Unknown action."},400);
+        const result=await actions[b.action]();return J(result,result.ok?200:400);
+      }
+
       if(r==="admin/ai-passes"&&m==="POST"){
         if(!meter.enabled())return J({error:"Metering must be enabled before issuing passes."},503);
         if(!meter.originOK(req))return J({error:"Invalid origin."},403);

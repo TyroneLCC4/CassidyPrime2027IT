@@ -62,3 +62,45 @@ test("free limit, status, disabled gate and protected pass routes",async()=>{
  delete process.env.AI_METERING_ENABLED;
  assert.equal((await api(request(messages))).status,503);assert.equal(calls,5);
 });
+
+const commercial=await import("../netlify/lib/ai-commercial.mjs");
+const {createHmac}=await import("node:crypto");
+function authCookie(){const payload=Buffer.from(JSON.stringify({email:"synthetic-admin@example.invalid",exp:Date.now()+60000})).toString("base64url");return "cpt_s="+payload+"."+createHmac("sha256",process.env.SESSION_SECRET).update(payload).digest("base64url")}
+function call(path,method="GET",body,headers={}){return api(new Request(origin+"/api/"+path,{method,headers:{origin,"content-type":"application/json",...headers},...(body?{body:JSON.stringify(body)}:{})}))}
+test("synthetic company account and credit ledger: shared pool, roles, isolation, replay protection",async()=>{
+ map.clear();process.env.AI_METERING_ENABLED="true";process.env.AI_COMMERCIAL_ENABLED="true";process.env.SESSION_SECRET="synthetic-secret-for-tests-only";
+ const admin={cookie:authCookie()};
+ assert.equal((await call("admin/ai-commercial","GET",null,admin)).status,403);
+ process.env.AI_COMMERCIAL_ADMIN_EMAILS="synthetic-admin@example.invalid";
+ const manage=async b=>{const r=await call("admin/ai-commercial","POST",b,admin);return {status:r.status,...await r.json()}};
+ assert.equal((await call("admin/ai-commercial")).status,401);
+ assert.equal((await call("admin/ai-commercial","POST",{action:"company",name:"Fake",plan:"essential"},{...admin,origin:"https://other.invalid"})).status,403);
+ const A=(await manage({action:"company",name:"SYNTHETIC Company A",plan:"essential"})).company,B=(await manage({action:"company",name:"SYNTHETIC Company B",plan:"standalone"})).company;
+ const a=await manage({action:"member",companyId:A.id,label:"SYNTHETIC billing",role:"billing"}),a2=await manage({action:"member",companyId:A.id,label:"SYNTHETIC support",role:"support"}),b=await manage({action:"member",companyId:B.id,label:"SYNTHETIC other",role:"billing"});
+ const cookie=x=>({cookie:"cpt_ai_access="+x.token});
+ assert.equal((await call("ai/access","POST",{token:a.token})).status,200);
+ assert.ok(!JSON.stringify([...map]).includes(a.token));assert.ok(!JSON.stringify([...map]).includes(a.token.split(".")[2]));
+ const account=async x=>(await (await call("ai/account","GET",null,cookie(x))).json());
+ assert.equal((await account(a)).allowance.limit,150);
+ assert.equal((await call("ai/account/request","POST",{credits:20},cookie(a2))).status,400);
+ const r=await call("ai/account/request","POST",{credits:20},cookie(a));assert.equal(r.status,201);const order=(await r.json()).order;
+ assert.equal((await account(b)).orders.length,0);assert.equal((await account(a2)).orders.length,0);
+ assert.equal((await manage({action:"confirm",id:order.id,reference:"SYNTH001",verified:true})).status,400);
+ assert.equal((await manage({action:"quote",id:order.id,credits:20,amountCents:1500})).status,200);
+ assert.equal((await manage({action:"confirm",id:order.id,reference:"SYNTH001",verified:false})).status,400);
+ const attempts=await Promise.all([manage({action:"confirm",id:order.id,reference:"SYNTH001",verified:true}),manage({action:"confirm",id:order.id,reference:"SYNTH001",verified:true})]);
+ assert.equal(attempts.filter(x=>x.status===200).length,1);
+ assert.equal((await account(a)).allowance.limit,170);assert.equal((await account(a2)).allowance.limit,170);assert.equal((await account(b)).allowance.limit,100);
+ const aa=await meter.access(globalThis.fakeStore,new Request(origin,{headers:cookie(a)})),aa2=await meter.access(globalThis.fakeStore,new Request(origin,{headers:cookie(a2)}));
+ assert.equal(aa.key,aa2.key);
+ const reservation=await meter.reserve(globalThis.fakeStore,aa,10);assert.ok(reservation.ok);
+ await meter.recordProviderUsage(globalThis.fakeStore,reservation,"gpt-6.1-terra",{input_tokens:200,output_tokens:100});
+ assert.equal((await account(a2)).allowance.remaining,169);
+ const report=await (await call("admin/ai-commercial","GET",null,admin)).json();
+ assert.equal(report.revenueCents,1500);assert.equal(report.contributionCents,null);assert.equal(report.usage.providerUsage.inputTokens,200);
+ assert.equal((await manage({action:"cost",period:report.period,amountCents:300,reference:"SYNTHCOST",verified:true})).status,200);
+ assert.equal((await (await call("admin/ai-commercial","GET",null,admin)).json()).contributionCents,1200);
+ assert.equal((await manage({action:"revoke",id:a2.id})).status,200);assert.equal((await call("ai/account","GET",null,cookie(a2))).status,401);
+ await manage({action:"companyState",id:A.id,suspended:true});assert.equal((await call("ai/account","GET",null,cookie(a))).status,401);
+ delete process.env.AI_COMMERCIAL_ENABLED;assert.equal((await call("ai/account","GET",null,cookie(b))).status,503);
+});

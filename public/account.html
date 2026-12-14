@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en-ZA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Company AI Account | Cassidy Prime IT</title><link rel="stylesheet" href="/style.css"></head>
+<body><header><div class="wrap"><a class="brand" href="/"><img src="/logo.png" alt="">CASSIDY PRIME IT</a><a href="/portal.html">Client support</a></div></header>
+<main class="wrap" style="max-width:900px"><section class="card"><h1>Company AI account</h1><p>Manage your shared AI assistance allowance and request additional credits. Company credentials are issued by Cassidy Prime IT.</p><a class="btn" href="/#triage">Start AI support</a> <a class="btn sec" href="/portal.html#log">Log a ticket</a></section><section id="account" class="card" aria-live="polite">Loading account…</section><p>Need help? <a href="https://wa.me/27621465780">Contact Cassidy Prime IT on WhatsApp</a>. Never share your access credential with others.</p></main>
+<script type="module">
+import {$,h,api,msg} from "/app.js";
+const view=$("#account");
+const currency=n=>new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR"}).format(n/100);
+function field(label,control){const id="field-"+Math.random().toString(36).slice(2);control.id=id;return h("div",{},h("label",{for:id},label),control)}
+async function load(){
+ try{
+  const d=await api("ai/account"),a=d.allowance,out=h("div",{role:"status"}),credits=h("input",{type:"number",min:1,max:10000,step:1,required:true,value:25}),btn=h("button",{class:"btn",type:"submit"},"Request quote");
+  const form=h("form",{async onsubmit(e){e.preventDefault();btn.disabled=true;try{await api("ai/account/request","POST",{credits:Number(credits.value)});await load()}catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},field("Additional AI requests",credits),btn,out);
+  view.replaceChildren(h("h2",{},d.company.name),h("p",{},d.member.label+" · "+a.name),h("h2",{},a.remaining+" / "+a.limit+" AI requests remaining"),h("progress",{max:a.limit,value:a.limit-a.remaining,"aria-label":"AI allowance used",style:"width:100%"}),h("p",{},"Shared company allowance for the UTC calendar month. Additional confirmed credits expire at month-end."),h("button",{class:"btn sec",async onclick(){try{await api("ai/access","DELETE");await load()}catch(x){out.replaceChildren(msg("err",x.message))}}},"Sign out"),d.member.role==="billing"?h("div",{},h("hr"),h("h2",{},"Request additional credits"),h("p",{},"Request a quote from Cassidy Prime IT. No online payment is collected. A quote becomes credits only after our team independently confirms payment."),form,h("hr"),h("h2",{},"Credit requests"),...d.orders.slice().reverse().map(o=>h("div",{class:"card"},h("p",{},o.id+" · "+o.state),h("p",{},String(o.credits??o.requestedCredits)+" requests"+(o.amountCents!==undefined?" · "+currency(o.amountCents):" · quote pending")+(o.period?" · valid "+o.period:"")))),d.orders.length?null:h("p",{},"No credit requests yet.")):h("p",{},"Contact your company billing contact to request additional credits."));
+ }catch(e){
+  const token=h("input",{type:"password",autocomplete:"off",required:true,maxlength:92}),out=h("div",{role:"status"}),btn=h("button",{class:"btn",type:"submit"},"Sign in");
+  view.replaceChildren(h("h2",{},"Sign in to your company account"),h("p",{},e.status===503?"Company accounts are not currently enabled. Human support is available.":"Enter your individual company credential."),h("form",{async onsubmit(ev){ev.preventDefault();btn.disabled=true;try{await api("ai/access","POST",{token:token.value.trim()});token.value="";await load()}catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},field("Company access credential",token),btn,out));
+ }
+}
+load();
+</script></body></html>

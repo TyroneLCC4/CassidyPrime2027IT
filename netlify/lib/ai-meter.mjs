@@ -1,3 +1,4 @@
+import * as commercial from "./ai-commercial.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
 // Pilot allowance policy; passes expire at the end of the UTC calendar month.
@@ -19,7 +20,7 @@ export function estimatedMicros(model,payload){
 }
 export function storeFor(req){
  const host=new URL(req.url).hostname;
- return getStore({name:host==="cassidyprimeit.co.za"||host==="www.cassidyprimeit.co.za"?"ai-access-production-v1":"ai-access-preview-v1",consistency:"strong"});
+ return getStore({name:process.env.CONTEXT==="production"||host==="cassidyprimeit.co.za"||host==="www.cassidyprimeit.co.za"||host==="cassidyprimeit.netlify.app"?"ai-access-production-v1":"ai-access-preview-v1",consistency:"strong"});
 }
 const day=now=>now.toISOString().slice(0,10),month=now=>day(now).slice(0,7);
 const digestIP=(req,now)=>{const value="cpit-ai:"+day(now)+":"+(req.headers.get("x-nf-client-connection-ip")||"unknown");return process.env.SESSION_SECRET?createHmac("sha256",process.env.SESSION_SECRET).update(value).digest("hex"):hash(value)};
@@ -29,6 +30,7 @@ export async function access(store,req,now=new Date()){
  const token=(req.headers.get("cookie")||"").match(/(?:^|;\s*)cpt_ai_access=([^;]+)/)?.[1];
  const network=digestIP(req,now);
  if(!token)return {key:"free:"+network,network,name:"Free AI support",limit:freeLimit};
+ if(token.startsWith("co.")){const a=await commercial.authenticate(store,token,plans,now);return a?{...a,network}:null}
  const a=await validateToken(store,token,now);
  return a?{key:"pass:"+a.id,network,name:plans[a.plan].name,limit:plans[a.plan].limit,pass:a}:null;
 }
@@ -66,6 +68,7 @@ async function change(store,key,mutate){
  throw Error("Meter busy");
 }
 export async function reserve(store,account,micros,now=new Date(),p=policy()){
+ if(account.periodKey&&account.periodKey!==month(now))return {ok:false,code:"AI_ALLOWANCE",remaining:0};
  if(account.pass&&!(Date.parse(account.pass.expires)>now.getTime()))return {ok:false,code:"AI_ALLOWANCE",remaining:0};
  const key="month/"+month(now),d=day(now);
  return change(store,key,s=>{
@@ -88,9 +91,14 @@ export async function releaseAllowance(store,reservation){
 }
 export async function status(store,a,now=new Date()){
  const s=await read(store,"month/"+month(now))||initial();
- return {name:a.name,limit:a.limit,remaining:Math.max(0,a.limit-(s.accounts[a.key]||0)),period:a.pass?"this UTC calendar month":"today (UTC)",expires:a.pass?.expires||null};
+ return {name:a.name,limit:a.limit,remaining:Math.max(0,a.limit-(s.accounts[a.key]||0)),period:a.pass||a.company?"this UTC calendar month":"today (UTC)",expires:a.pass?.expires||a.member?.expires||null};
+}
+export async function recordProviderUsage(store,reservation,model,usage){
+ const input=usage?.input_tokens,output=usage?.output_tokens,rate=models[model];
+ if(!rate||!Number.isSafeInteger(input)||!Number.isSafeInteger(output)||input<0||output<0||input>10000000||output>10000000)return;
+ await change(store,reservation.key,s=>{s.providerUsage ||= {responses:0,inputTokens:0,outputTokens:0,estimatedMicros:0};const v=s.providerUsage;v.responses++;v.inputTokens+=input;v.outputTokens+=output;v.estimatedMicros+=Math.ceil(input*rate[0]+output*rate[1]);return {ok:true}});
 }
 export async function report(store,now=new Date()){
  const s=await read(store,"month/"+month(now))||initial(),p=policy();
- return {month:month(now),attempts:s.attempts,requestCap:p.monthly,reservedUSD:s.reserved/1e6,budgetUSD:p.budget/1e6,todayAttempts:s.days[day(now)]||0,dailyCap:p.daily,model:p.model,enabled:enabled()};
+ return {month:month(now),attempts:s.attempts,requestCap:p.monthly,reservedUSD:s.reserved/1e6,budgetUSD:p.budget/1e6,todayAttempts:s.days[day(now)]||0,dailyCap:p.daily,model:p.model,enabled:enabled(),providerUsage:s.providerUsage?{...s.providerUsage,estimatedUSD:s.providerUsage.estimatedMicros/1e6}:null};
 }

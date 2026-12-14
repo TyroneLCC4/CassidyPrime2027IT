@@ -1,0 +1,81 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+const key="commercial/registry-v1",month=d=>d.toISOString().slice(0,7);
+const id=()=>randomBytes(12).toString("hex"),hash=s=>createHash("sha256").update(s).digest("hex");
+const blank=()=>({companies:{},members:{},orders:{},costs:{}});
+const clean=(x,n=100)=>typeof x==="string"?x.trim().slice(0,n):"";
+const integer=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+const validId=x=>typeof x==="string"&&/^[a-f0-9]{24}$/.test(x);
+const validMonth=x=>typeof x==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+const safeRef=x=>typeof x==="string"&&/^[A-Za-z0-9._-]{3,80}$/.test(x);
+const fail=error=>({ok:false,error});
+async function read(store){return await store.get(key,{type:"json",consistency:"strong"})||blank()}
+async function change(store,fn){
+ for(let i=0;i<8;i++){
+  const prev=await store.getWithMetadata(key,{type:"json",consistency:"strong"}),s=prev?.data||blank();
+  const result=fn(s);if(!result.ok)return result;
+  const r=await store.set(key,JSON.stringify(s),prev?{onlyIfMatch:prev.etag}:{onlyIfNew:true});
+  if(r?.modified===true)return result;
+  if(r?.modified!==false)throw Error("Atomic account storage unavailable");
+ }throw Error("Account storage busy");
+}
+export const enabled=()=>process.env.AI_COMMERCIAL_ENABLED==="true";
+const active=(s,cid)=>validId(cid)&&s.companies[cid]&&!s.companies[cid].suspended;
+export async function createCompany(store,b,plans,now=new Date()){
+ const name=clean(b.name),plan=b.plan;
+ if(!name||!Object.hasOwn(plans,plan)||plan==="session")return fail("Enter a company name and valid recurring pilot plan.");
+ return change(store,s=>{if(Object.keys(s.companies).length>=200)return fail("Pilot company capacity reached.");const c={id:id(),name,plan,suspended:false,created:now.toISOString()};c.createdBy=clean(b.actor,150);s.companies[c.id]=c;return {ok:true,company:c}});
+}
+export async function setCompany(store,b){
+ return change(store,s=>{if(!validId(b.id)||!s.companies[b.id]||typeof b.suspended!=="boolean")return fail("Invalid company or state.");s.companies[b.id].suspended=b.suspended;s.companies[b.id].updatedBy=clean(b.actor,150);return {ok:true}});
+}
+export async function issueMember(store,b,now=new Date()){
+ const label=clean(b.label);
+ if(!label||!["support","billing"].includes(b.role))return fail("Enter a member label and role.");
+ const memberId=id(),secret=randomBytes(32).toString("hex");
+ return change(store,s=>{if(!active(s,b.companyId))return fail("Company is inactive or unknown.");if(Object.keys(s.members).length>=1000)return fail("Pilot member capacity reached.");
+ const m={id:memberId,companyId:b.companyId,label,role:b.role,issuedBy:clean(b.actor,150),digest:hash(secret),revoked:false,expires:new Date(now.getTime()+90*864e5).toISOString()};s.members[m.id]=m;return {ok:true,id:m.id,expires:m.expires,token:"co."+m.id+"."+secret}});
+}
+export async function revokeMember(store,b){return change(store,s=>{if(!validId(b.id)||!s.members[b.id])return fail("Member not found.");s.members[b.id].revoked=true;s.members[b.id].revokedBy=clean(b.actor,150);return {ok:true}})}
+export async function authenticate(store,token,plans,now=new Date()){
+ const match=/^co\.([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(String(token||""));if(!match||!enabled())return null;
+ const s=await read(store),m=s.members[match[1]];
+ if(!m||m.revoked||!(Date.parse(m.expires)>now.getTime())||!active(s,m.companyId)||!/^[a-f0-9]{64}$/.test(m.digest))return null;
+ if(!timingSafeEqual(Buffer.from(m.digest,"hex"),Buffer.from(hash(match[2]),"hex")))return null;
+ const c=s.companies[m.companyId],plan=plans[c.plan];if(!plan)return null;
+ const extra=Object.values(s.orders).filter(o=>o.companyId===c.id&&o.state==="confirmed"&&o.period===month(now)).reduce((n,o)=>n+o.credits,0);
+ return {key:"company:"+c.id,name:c.name+" · "+plan.name,limit:plan.limit+extra,company:{id:c.id,name:c.name,plan:c.plan},member:{id:m.id,label:m.label,role:m.role||"support",expires:m.expires},periodKey:month(now)};
+}
+export async function requestCredits(store,a,b,now=new Date()){
+ if(!a?.company||a.member.role!=="billing"||!integer(b.credits,1,10000))return fail("Only billing contacts can request 1–10,000 additional credits.");
+ return change(store,s=>{if(!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false)return fail("Account inactive.");if(Object.keys(s.orders).length>=2000)return fail("Pilot order capacity reached.");
+ if(Object.values(s.orders).filter(o=>o.companyId===a.company.id&&o.state==="requested").length>=5)return fail("Please wait for existing requests to be reviewed.");
+ const o={id:id(),companyId:a.company.id,memberId:a.member.id,requestedCredits:b.credits,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
+}
+export async function quoteOrder(store,b,now=new Date()){
+ if(!validId(b.id)||!integer(b.credits,1,10000)||!integer(b.amountCents,1,100000000))return fail("Enter credits and an agreed positive ZAR amount in cents.");
+ return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="requested"||!active(s,o.companyId))return fail("Request is no longer available.");
+ Object.assign(o,{state:"quoted",credits:b.credits,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150)});return {ok:true,order:o}});
+}
+export async function confirmOrder(store,b,now=new Date()){
+ if(!validId(b.id)||!safeRef(b.reference)||b.verified!==true)return fail("Confirm that the external payment was independently verified and enter its reference.");
+ const reference=b.reference.toUpperCase();
+ return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="quoted"||!active(s,o.companyId))return fail("Only an active quoted request can be confirmed.");
+ if(Object.values(s.orders).some(x=>x.reference===reference))return fail("Payment reference already used.");
+ const period=month(now),total=Object.values(s.orders).filter(x=>x.companyId===o.companyId&&x.state==="confirmed"&&x.period===period).reduce((n,x)=>n+x.credits,0);
+ if(total+o.credits>100000)return fail("Monthly pilot credit capacity reached.");
+ Object.assign(o,{state:"confirmed",reference,period,confirmedAt:now.toISOString(),method:"manual-verification",confirmedBy:clean(b.actor,150)});return {ok:true,order:o}});
+}
+export async function cancelOrder(store,b){return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||!["requested","quoted"].includes(o.state))return fail("Only pending requests can be cancelled.");o.state="cancelled";o.cancelledBy=clean(b.actor,150);return {ok:true}})}
+export async function recordCost(store,b){
+ if(!validMonth(b.period)||!integer(b.amountCents,0,100000000)||!safeRef(b.reference)||b.verified!==true)return fail("Enter a verified monthly ZAR cost and reconciliation reference.");
+ return change(store,s=>{if(s.costs[b.period])return fail("Cost already recorded for this month; correction workflow required.");s.costs[b.period]={amountCents:b.amountCents,reference:b.reference,recordedAt:new Date().toISOString(),recordedBy:clean(b.actor,150)};return {ok:true}});
+}
+export async function clientView(store,a){
+ if(!a?.company)return null;const s=await read(store);
+ return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({reference,memberId,quotedBy,confirmedBy,cancelledBy,...o})=>o)};
+}
+export async function adminView(store,now=new Date()){
+ const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
+ const cost=s.costs[period]?.amountCents??null;
+ return {period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,verifiedCostCents:cost,contributionCents:cost===null?null:revenueCents-cost,paymentCollectionEnabled:false};
+}
