@@ -1,3 +1,4 @@
+import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
 import { getStore } from "@netlify/blobs";
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
@@ -79,10 +80,26 @@ export default async (req) => {
 
     // ---------- PUBLIC ----------
 
+    if (r === "ai/access" && ["GET","POST","DELETE"].includes(m)) {
+      if(m!=="GET"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
+      if(m==="DELETE")return J({ok:true},200,{"set-cookie":meter.sessionCookie("",true)});
+      if (!meter.enabled()) return J({enabled:false,error:"Metered AI is not enabled yet. Self-help and human support remain available."},503);
+      const store=meter.storeFor(req);
+      if(m==="POST"){
+        const b=await body(),token=typeof b.token==="string"?b.token.trim():"";
+        const a=await meter.validateToken(store,token);
+        if(!a)return J({error:"Access pass is invalid, expired or revoked."},401);
+        return J({ok:true},200,{"set-cookie":meter.sessionCookie(token)});
+      }
+      const a=await meter.access(store,req);
+      if(!a)return J({error:"Access pass has expired or been revoked. Sign out of paid access to use free support."},401);
+      return J({enabled:true,...await meter.status(store,a)});
+    }
+
     if (r === "triage" && m === "POST") {
       const origin = req.headers.get("origin");
       if (!origin || origin !== new URL(req.url).origin) return J({ error: "This AI support request must come from the Cassidy Prime IT website." }, 403);
-      if (await limited(req, "triage", 15, 15 * 60e3)) return J({ error: "AI support has reached its short-term request limit. Please try again later or contact a support professional." }, 429);
+      if (!meter.enabled()) return J({error:"Metered AI is not enabled yet. Self-help and human support remain available.",code:"AI_METER_DISABLED"},503);
       const apiKey = (process.env.OPENAI_API_KEY || "").trim();
       if (!apiKey) return J({ error: "AI support is not configured yet. Please log a support ticket or contact Cassidy Prime IT on WhatsApp." }, 503);
       const b = await body();
@@ -95,26 +112,27 @@ export default async (req) => {
       if (!messages.length || messages[messages.length - 1].role !== "user" || messages.reduce((n, x) => n + x.content.length, 0) > 10000) {
         return J({ error: "Please send a new message of up to 1,200 characters." }, 400);
       }
+      const policy=meter.policy(),store=meter.storeFor(req),account=await meter.access(store,req);
+      if(!account)return J({error:"Your access pass is invalid or expired. Sign out of paid access to use free support.",code:"AI_ACCESS"},401);
+      const payload={model:policy.model,store:false,instructions:TRIAGE_INSTRUCTIONS+guideContext(messages),input:messages,max_output_tokens:700,text:{format:{type:"json_schema",name:"cassidy_prime_triage",strict:true,schema:TRIAGE_SCHEMA}}};
+      const reservation=await meter.reserve(store,account,meter.estimatedMicros(policy.model,payload));
+      if(!reservation.ok)return J({error:reservation.code==="AI_ALLOWANCE"?"Your AI request allowance has been reached. Request additional access or contact human support.":reservation.code==="AI_RATE"?"AI support has reached its short-term request limit. Try again later or contact human support.":"AI capacity has reached its configured limit. Please contact human support.",code:reservation.code,remaining:reservation.remaining},429);
+      const restore=async()=>{try{await meter.releaseAllowance(store,reservation)}catch{console.error("AI allowance restoration failed")}};
       let providerResponse;
       try {
         providerResponse = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: { "authorization": "Bearer " + apiKey, "content-type": "application/json" },
           signal: AbortSignal.timeout(25000),
-          body: JSON.stringify({
-            model: process.env.OPENAI_MODEL || "gpt-6.3-astra",
-            store: false,
-            instructions: TRIAGE_INSTRUCTIONS + guideContext(messages),
-            input: messages,
-            max_output_tokens: 700,
-            text: { format: { type: "json_schema", name: "cassidy_prime_triage", strict: true, schema: TRIAGE_SCHEMA } }
-          })
+          body: JSON.stringify(payload)
         });
       } catch {
+        await restore();
         return J({ error: "The AI assistant could not connect just now. Please try again or contact a human support professional." }, 502);
       }
       const providerData = await providerResponse.json().catch(() => ({}));
       if (!providerResponse.ok) {
+        await restore();
         console.error("AI triage provider request failed:", providerResponse.status, providerData.error?.code || "provider_error");
         return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional.", code: providerFailure(providerResponse.status, providerData.error?.code) }, 502);
       }
@@ -125,9 +143,11 @@ export default async (req) => {
         .join("\n");
       let answer;
       try { answer = JSON.parse(outputText); } catch {
+        await restore();
         return J({ error: "The AI assistant returned an unreadable response. Please try again or contact a human support professional." }, 502);
       }
       if (!answer || typeof answer.reply !== "string" || !answer.reply.trim()) {
+        await restore();
         return J({ error: "The AI assistant could not prepare a response. Please try again or contact a human support professional." }, 502);
       }
       const status = ["in_progress", "resolved", "escalate"].includes(answer.status) ? answer.status : "in_progress";
@@ -144,7 +164,8 @@ export default async (req) => {
         ticketDescription,
         handoffReason: clip(answer.handoff_reason, 500),
         offerTicket: !!answer.offer_ticket,
-        suggestedPriority: urgency(status, category)
+        suggestedPriority: urgency(status, category),
+        remaining:reservation.remaining
       });
     }
     if (r === "tickets" && m === "POST") {
@@ -204,6 +225,18 @@ export default async (req) => {
     if (p[0] === "admin") {
       const me = adminOf(req); if (!me) return J({ error: "Not signed in." }, 401);
       if (r === "admin/me") return J({ email: me.email });
+      if(r==="admin/ai-usage"&&m==="GET")return J(await meter.report(meter.storeFor(req)));
+      if(r==="admin/ai-passes"&&m==="POST"){
+        if(!meter.enabled())return J({error:"Metering must be enabled before issuing passes."},503);
+        if(!meter.originOK(req))return J({error:"Invalid origin."},403);
+        const b=await body(),a=await meter.issue(meter.storeFor(req),b.plan);
+        return a?J(a,201):J({error:"Unknown access plan."},400);
+      }
+      if(r==="admin/ai-passes/revoke"&&m==="POST"){
+        if(!meter.originOK(req))return J({error:"Invalid origin."},403);
+        const b=await body();return await meter.revoke(meter.storeFor(req),String(b.id||""))?J({ok:true}):J({error:"Pass not found or changed. Retry."},404);
+      }
+
       if (r === "admin/tickets" && m === "GET") {
         const { blobs } = await T().list({ prefix: "CPT-" });
         const all = (await Promise.all(blobs.map(b => T().get(b.key, { type: "json" })))).filter(Boolean);
