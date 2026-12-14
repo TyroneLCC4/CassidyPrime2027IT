@@ -79,6 +79,8 @@ export default async (req) => {
     // ---------- PUBLIC ----------
 
     if (r === "triage" && m === "POST") {
+      const origin = req.headers.get("origin");
+      if (!origin || origin !== new URL(req.url).origin) return J({ error: "This AI support request must come from the Cassidy Prime IT website." }, 403);
       if (await limited(req, "triage", 15, 15 * 60e3)) return J({ error: "AI support has reached its short-term request limit. Please try again later or contact a support professional." }, 429);
       const apiKey = process.env.OPENAI_API_KEY || "";
       if (!apiKey) return J({ error: "AI support is not configured yet. Please log a support ticket or contact Cassidy Prime IT on WhatsApp." }, 503);
