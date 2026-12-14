@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { articles,relevantArticles } from "../public/support-knowledge.js";
+import { metrics } from "../public/support-metrics.js";
+import { guideContext,urgency,providerFailure } from "../netlify/lib/triage.mjs";
+test("knowledge guides are bounded and matched",()=>{assert.equal(articles.length,6);assert.equal(relevantArticles("Outlook email sync")[0].id,"outlook");assert.equal(relevantArticles("ransomware")[0].id,"security");assert.equal(relevantArticles("unrecognised")[0],undefined);assert.match(guideContext([{role:"user",content:"wifi"}]),/Candidate low-risk/);assert.equal(guideContext([{role:"assistant",content:"wifi"}]),"")});
+test("provider failures expose no credential or diagnostic text",()=>{assert.equal(providerFailure(401,"invalid_issuer"),"AI_AUTH");assert.equal(providerFailure(429,"insufficient_quota"),"AI_QUOTA");assert.equal(urgency("escalate","Cybersecurity & EDR"),"P2")});
+test("analytics are based on synthetic records; absent measurements stay null",()=>{assert.equal(metrics([]).avgCsat,null);assert.equal(metrics([]).avgHours,null);const result=metrics([{status:"new",category:"Network",priority:"P2",slaDue:"2020-01-01"},{status:"closed",category:"Network",priority:"P3",created:"2026-01-01T00:00Z",resolvedAt:"2026-01-01T02:00Z",csat:{rating:4},reopenCount:1}],Date.parse("2026-01-02"));assert.equal(result.open,1);assert.equal(result.overdue,1);assert.equal(result.unassigned,1);assert.equal(result.avgHours,2);assert.equal(result.avgCsat,4);assert.equal(result.reopened,1);assert.deepEqual(result.byCategory,[["Network",2]])});

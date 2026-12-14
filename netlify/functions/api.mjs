@@ -1,3 +1,4 @@
+import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
 import { getStore } from "@netlify/blobs";
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 export const config = { path: "/api/*" };
@@ -82,7 +83,7 @@ export default async (req) => {
       const origin = req.headers.get("origin");
       if (!origin || origin !== new URL(req.url).origin) return J({ error: "This AI support request must come from the Cassidy Prime IT website." }, 403);
       if (await limited(req, "triage", 15, 15 * 60e3)) return J({ error: "AI support has reached its short-term request limit. Please try again later or contact a support professional." }, 429);
-      const apiKey = process.env.OPENAI_API_KEY || "";
+      const apiKey = (process.env.OPENAI_API_KEY || "").trim();
       if (!apiKey) return J({ error: "AI support is not configured yet. Please log a support ticket or contact Cassidy Prime IT on WhatsApp." }, 503);
       const b = await body();
       if (!Array.isArray(b.messages)) return J({ error: "Please describe the IT issue to begin." }, 400);
@@ -103,7 +104,7 @@ export default async (req) => {
           body: JSON.stringify({
             model: process.env.OPENAI_MODEL || "gpt-6.3-astra",
             store: false,
-            instructions: TRIAGE_INSTRUCTIONS,
+            instructions: TRIAGE_INSTRUCTIONS + guideContext(messages),
             input: messages,
             max_output_tokens: 700,
             text: { format: { type: "json_schema", name: "cassidy_prime_triage", strict: true, schema: TRIAGE_SCHEMA } }
@@ -115,7 +116,7 @@ export default async (req) => {
       const providerData = await providerResponse.json().catch(() => ({}));
       if (!providerResponse.ok) {
         console.error("AI triage provider request failed:", providerResponse.status, providerData.error?.code || "provider_error");
-        return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional." }, 502);
+        return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional.", code: providerFailure(providerResponse.status, providerData.error?.code) }, 502);
       }
       const outputText = (providerData.output || [])
         .flatMap(item => item.content || [])
@@ -142,7 +143,8 @@ export default async (req) => {
         ticketTitle,
         ticketDescription,
         handoffReason: clip(answer.handoff_reason, 500),
-        offerTicket: !!answer.offer_ticket
+        offerTicket: !!answer.offer_ticket,
+        suggestedPriority: urgency(status, category)
       });
     }
     if (r === "tickets" && m === "POST") {
