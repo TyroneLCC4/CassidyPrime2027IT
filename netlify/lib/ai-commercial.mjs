@@ -144,3 +144,28 @@ export async function linkTicket(store,b,now=new Date()){
   s.ticketLinks[b.ticketId]={companyId:b.companyId,actor:clean(b.actor,150),at:now.toISOString()};return {ok:true};
  });
 }
+
+export async function staffJobs(store,me){
+ const s=await read(store);
+ return Object.values(s.orders).filter(o=>o.kind==="service"&&["confirmed","sandbox_paid"].includes(o.state)&&active(s,o.companyId)&&(me.role!=="engineer"||o.job?.staffId===me.id)).map(o=>({id:o.id,company:s.companies[o.companyId].name,serviceType:o.serviceType,summary:o.summary,sandbox:o.state==="sandbox_paid",job:o.job?{staffId:o.job.staffId,engineer:o.job.engineer,start:o.job.start,end:o.job.end,state:o.job.state,entries:o.job.entries}:null}));
+}
+export async function staffJobAction(store,me,b,engineer,now=new Date()){
+ return change(store,s=>{
+ const o=validId(b.id)&&s.orders[b.id];
+ if(!o||o.kind!=="service"||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state))return fail("Job unavailable.");
+ const j=o.job;
+ if(b.step==="assign"){
+ if(!["admin","manager"].includes(me.role)||!engineer||j)return fail("Assignment unavailable.");
+ const start=Date.parse(String(b.start||"")+"+02:00"),duration=b.duration,end=start+duration*60000;
+ if(!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480))return fail("Enter future SAST appointment and duration.");
+ if(Object.values(s.orders).some(x=>x.job&&x.job.state!=="completed"&&(x.job.staffId===engineer.id||x.job.engineer.toLowerCase()===engineer.name.toLowerCase())&&Date.parse(x.job.start)<end&&Date.parse(x.job.end)>start))return fail("Overlapping booking.");
+ o.job={staffId:engineer.id,engineer:engineer.name,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
+ }
+ if(!j||!j.staffId||me.role==="engineer"&&j.staffId!==me.id)return fail("Job unavailable.");
+ if(b.step==="accept"&&j.state==="scheduled"&&me.id===j.staffId){j.acceptedAt=now.toISOString();return {ok:true};}
+ if(b.step==="start"&&j.state==="scheduled"&&j.acceptedAt){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
+ if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100&&clean(b.note,300)){j.entries.push({minutes:b.minutes,note:clean(b.note,300),at:now.toISOString(),by:me.id});return {ok:true};}
+ if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
+ return fail("Invalid job transition.");
+ });
+}

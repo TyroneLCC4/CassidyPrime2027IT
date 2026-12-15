@@ -103,6 +103,16 @@ export default async (req) => {
         if(m==="GET")return J(await staff.list(store));
         if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b):await staff.update(store,b);if(result.ok)await audit(me?.id||legacy.email,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
+      if(!me||me.mustChange)return J({error:"Staff sign-in and password replacement required."},403);
+      if(r==="staff/jobs"&&m==="GET"&&["admin","manager","engineer"].includes(me.role))return J(await commercial.staffJobs(meter.storeFor(req),me));
+      if(r==="staff/engineers"&&m==="GET"&&["admin","manager"].includes(me.role))return J((await staff.list(store)).filter(x=>x.active&&!x.mustChange&&x.role==="engineer").map(({id,name})=>({id,name})));
+      if(r==="staff/jobs"&&m==="POST"&&["admin","manager","engineer"].includes(me.role)){
+        const b=await body();let engineer=null;
+        if(b.step==="assign"){if(me.role==="engineer")return J({error:"Forbidden."},403);engineer=(await staff.list(store)).find(x=>x.id===b.engineerId&&x.active&&!x.mustChange&&x.role==="engineer");if(!engineer)return J({error:"Select an active engineer."},400);}
+        const result=await commercial.staffJobAction(meter.storeFor(req),me,b,engineer);
+        if(result.ok)await audit(me.id,"staff.job."+b.step,b.id);
+        return J(result,result.ok?200:400);
+      }
       return J({error:"Not found."},404);
     }
     // ---------- PUBLIC ----------
