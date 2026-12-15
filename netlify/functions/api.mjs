@@ -101,10 +101,14 @@ export default async (req) => {
     if(r==="payfast/itn"&&m==="POST"){
       const c=payfast.config(req);
       if(!c||!commercial.enabled()||!meter.enabled())return J({error:"Sandbox payments disabled."},503);
-      if(!req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return J({error:"Invalid notification."},400);
-      const n=payfast.parseNotification(await req.text(),c);
-      if(!n||!await payfast.sourceValid(req)||!await payfast.serverValid(n.str))return J({error:"Notification verification failed."},400);
-      const result=await commercial.completeSandbox(meter.storeFor(req),n);return J(result,result.ok?200:409);
+      const diagnostic=code=>console.info("[PayFast sandbox ITN]",code);
+      if(!req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")){diagnostic("ITN_INVALID_CONTENT_TYPE");return J({error:"Invalid notification."},400);}
+      const n=payfast.parseNotification(await req.text(),c,diagnostic);
+      if(!n)return J({error:"Notification verification failed."},400);
+      if(!await payfast.sourceValid(req)){diagnostic("ITN_SOURCE_IP_REJECTED");return J({error:"Notification verification failed."},400);}
+      if(!await payfast.serverValid(n.str)){diagnostic("ITN_SERVER_VALIDATION_FAILED");return J({error:"Notification verification failed."},400);}
+      const result=await commercial.completeSandbox(meter.storeFor(req),n);
+      diagnostic(result.ok?"ITN_VERIFIED_SUCCESS":"ITN_ORDER_RECONCILIATION_FAILED");return J(result,result.ok?200:409);
     }
     if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment"].includes(r) && m === "POST")) {
       if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);

@@ -16,15 +16,16 @@ export function checkout(c,o){
  const amount=(o.amountCents/100).toFixed(2),fields={merchant_id:c.merchantId,merchant_key:c.merchantKey,return_url:c.origin+"/account.html?payment=returned",cancel_url:c.origin+"/account.html?payment=cancelled",notify_url:c.origin+"/api/payfast/itn",m_payment_id:o.id,amount,item_name:o.kind==="service"?"Cassidy Prime IT service (sandbox)":"Cassidy Prime IT credits (sandbox)"};
  return {sandbox:true,action:HOST+"/eng/process",fields:{...fields,signature:signature(paramString(Object.entries(fields)),c.passphrase)}};
 }
-export function parseNotification(raw,c){
- if(typeof raw!=="string"||raw.length>16000)return null;
+export function parseNotification(raw,c,diagnostic=()=>{}){
+ const reject=code=>{diagnostic(code);return null};
+ if(typeof raw!=="string"||raw.length>16000)return reject("ITN_INVALID_PAYMENT_FIELDS");
  const entries=[...new URLSearchParams(raw)],keys=entries.map(([k])=>k);
- if(keys.length!==new Set(keys).size||keys.at(-1)!=="signature")return null;
+ if(keys.length!==new Set(keys).size||keys.at(-1)!=="signature")return reject("ITN_INVALID_PAYMENT_FIELDS");
  const values=Object.fromEntries(entries),sig=values.signature;
- if(!/^[a-f0-9]{32}$/.test(sig||""))return null;
+ if(!/^[a-f0-9]{32}$/.test(sig||""))return reject("ITN_INVALID_SIGNATURE");
  const str=paramString(entries.slice(0,-1)),actual=signature(str,c.passphrase);
- if(!timingSafeEqual(Buffer.from(sig,"hex"),Buffer.from(actual,"hex")))return null;
- if(values.merchant_id!==c.merchantId||values.payment_status!=="COMPLETE"||!/^[a-f0-9]{24}$/.test(values.m_payment_id||"")||!/^\d{1,8}\.\d{2}$/.test(values.amount_gross||"")||!/^\d{1,30}$/.test(values.pf_payment_id||""))return null;
+ if(!timingSafeEqual(Buffer.from(sig,"hex"),Buffer.from(actual,"hex")))return reject("ITN_INVALID_SIGNATURE");
+ if(values.merchant_id!==c.merchantId||values.payment_status!=="COMPLETE"||!/^[a-f0-9]{24}$/.test(values.m_payment_id||"")||!/^\d{1,8}\.\d{2}$/.test(values.amount_gross||"")||!/^\d{1,30}$/.test(values.pf_payment_id||""))return reject("ITN_INVALID_PAYMENT_FIELDS");
  const [r,cent]=values.amount_gross.split(".");
  return {id:values.m_payment_id,reference:values.pf_payment_id,amountCents:Number(r)*100+Number(cent),str};
 }
