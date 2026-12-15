@@ -4,7 +4,7 @@ const HOST="https://sandbox.payfast.co.za";
 export function config(req){
  const url=new URL(req.url),origin=process.env.PAYFAST_SANDBOX_ORIGIN;
  // Explicitly no live or production path, including the production Netlify hostname.
- if(process.env.PAYFAST_SANDBOX_ENABLED!=="true"||process.env.CONTEXT==="production"||!origin||url.origin!==origin||!/^https:\/\/deploy-preview-\d+--cassidyprimeit\.netlify\.app$/.test(origin))return null;
+ if(process.env.PAYFAST_SANDBOX_ENABLED!=="true"||process.env.CONTEXT!=="production"||process.env.PAYFAST_ISOLATED_SANDBOX!=="true"||!origin||url.origin!==origin||origin!=="https://cassidyprimeit-sandbox.netlify.app")return null;
  const merchantId=process.env.PAYFAST_SANDBOX_MERCHANT_ID,merchantKey=process.env.PAYFAST_SANDBOX_MERCHANT_KEY,passphrase=process.env.PAYFAST_SANDBOX_PASSPHRASE;
  if(!/^\d{6,12}$/.test(merchantId||"")||!merchantKey||!passphrase)return null;
  return {origin,merchantId,merchantKey,passphrase};
