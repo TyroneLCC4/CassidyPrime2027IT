@@ -126,7 +126,7 @@ export async function manageJob(store,b,now=new Date()){
  if(b.step==="assign"){const engineer=clean(b.engineer,100),start=Date.parse(String(b.start||"")+"+02:00"),duration=b.duration;if(!engineer||!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480)||o.job)return fail("Enter a future appointment, engineer and duration.");const end=start+duration*60000;
  if(Object.values(s.orders).some(x=>x.job&&x.job.engineer.toLowerCase()===engineer.toLowerCase()&&x.job.sandbox===sandbox&&x.job.state!=="completed"&&Date.parse(x.job.start)<end&&Date.parse(x.job.end)>start))return fail("Engineer has an overlapping booking.");
  o.job={engineer,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox,entries:[],assignedBy:clean(b.actor,150)};return {ok:true};}
- const j=o.job;if(!j)return fail("Assign the job first.");
+ const j=o.job;if(!j)return fail("Assign the job first.");if(j.staffId)return fail("Use the staff workspace for staff-linked jobs.");
  if(b.step==="start"&&j.state==="scheduled"){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100){const note=clean(b.note,300);if(!note)return fail("Enter a work note.");j.entries.push({minutes:b.minutes,note,at:now.toISOString(),by:clean(b.actor,150)});return {ok:true};}
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}

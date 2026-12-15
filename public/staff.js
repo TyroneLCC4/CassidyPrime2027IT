@@ -10,8 +10,8 @@ async function boot(){
  if(!me){const e=field("Email","email"),p=field("Password","password");show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
  if(me.mustChange){const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
  show(h("h2",{},me.name+" · "+me.role),button("Sign out",async()=>{await call("logout",{});await boot()}),...(me.role==="admin"?[button("Manage staff",accounts)]:[]));
- if(["admin","manager","engineer"].includes(me.role))await jobs(me);
- else root.append(h("p",{},"Commercial staff permissions are not yet connected to financial operations."));
+ if(["admin","manager","engineer"].includes(me.role)){await tickets(me);await jobs(me)}
+ if(["admin","commercial"].includes(me.role))root.append(button("Commercial records",finance));
 }
 async function accounts(){
  const rows=await call("accounts"),n=field("Name"),e=field("Email","email"),role=h("select",{"aria-label":"Role"},...["admin","manager","engineer","commercial"].map(x=>h("option",{value:x},x)));
@@ -28,3 +28,18 @@ async function jobs(me){
  root.append(card)}
 }
 run(boot);
+
+async function tickets(me){
+ const rows=await call("tickets"),engineers=me.role==="engineer"?[]:await call("engineers");
+ root.append(h("h2",{},me.role==="engineer"?"My tickets":"Support tickets"));
+ for(const t of rows){const card=h("section",{class:"card"},h("h3",{},t.id+" · "+t.title),h("p",{},t.company+" · "+t.status+" · "+(t.assignee||"Unassigned")),h("p",{},t.description||""));
+ if(me.role!=="engineer"){const select=h("select",{"aria-label":"Engineer"},...engineers.map(x=>h("option",{value:x.id},x.name)));card.append(select,button("Assign ticket",async()=>{await call("tickets",{id:t.id,action:"assign",engineerId:select.value});await boot()}))}
+ if(["new","reopened","in_progress"].includes(t.status)){const note=field("Technical note"),state=h("select",{"aria-label":"Status"},h("option",{value:"in_progress"},"In progress"),h("option",{value:"resolved"},"Resolved"));card.append(note.node,state,button("Update ticket",async()=>{await call("tickets",{id:t.id,action:"update",status:state.value,note:note.input.value});await boot()}))}
+ root.append(card)}
+}
+async function finance(){
+ const d=await call("commercial");show(h("h2",{},"Commercial records"),button("Back",boot),h("p",{},"Verified receipts: R "+(d.revenueCents/100).toFixed(2)));
+ for(const o of d.orders||[]){const card=h("section",{class:"card"},h("h3",{},o.id+" · "+o.kind),h("p",{},o.state+" · "+(o.summary||"")),h("p",{},"Quoted: R "+((o.amountCents||0)/100).toFixed(2)));
+ if(o.state==="requested"&&o.kind==="service"){const amount=field("Agreed amount (ZAR)","number"),scope=field("Agreed scope");card.append(amount.node,scope.node,button("Issue quotation",async()=>{await call("commercial",{action:"quoteService",id:o.id,amountCents:Math.round(Number(amount.input.value)*100),scope:scope.input.value});await finance()}))}
+ root.append(card)}
+}
