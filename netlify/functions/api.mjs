@@ -105,7 +105,7 @@ export default async (req) => {
       if(!req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")){diagnostic("ITN_INVALID_CONTENT_TYPE");return J({error:"Invalid notification."},400);}
       const n=payfast.parseNotification(await req.text(),c,diagnostic);
       if(!n)return J({error:"Notification verification failed."},400);
-      if(!await payfast.sourceValid(req)){diagnostic("ITN_SOURCE_IP_REJECTED");return J({error:"Notification verification failed."},400);}
+      if(!await payfast.sourceValid(req,undefined,diagnostic)){diagnostic("ITN_SOURCE_IP_REJECTED");return J({error:"Notification verification failed."},400);}
       if(!await payfast.serverValid(n.str)){diagnostic("ITN_SERVER_VALIDATION_FAILED");return J({error:"Notification verification failed."},400);}
       const result=await commercial.completeSandbox(meter.storeFor(req),n);
       diagnostic(result.ok?"ITN_VERIFIED_SUCCESS":"ITN_ORDER_RECONCILIATION_FAILED");return J(result,result.ok?200:409);

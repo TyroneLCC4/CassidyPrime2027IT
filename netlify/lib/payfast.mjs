@@ -1,3 +1,4 @@
+import {BlockList,isIP} from "node:net";
 import {createHash,timingSafeEqual} from "node:crypto";
 import {lookup} from "node:dns/promises";
 const HOST="https://sandbox.payfast.co.za";
@@ -29,10 +30,20 @@ export function parseNotification(raw,c,diagnostic=()=>{}){
  const [r,cent]=values.amount_gross.split(".");
  return {id:values.m_payment_id,reference:values.pf_payment_id,amountCents:Number(r)*100+Number(cent),str};
 }
-export async function sourceValid(req,resolve=lookup){
- // Trusted Netlify connection IP, not client-controlled X-Forwarded-For/Referer.
- const ip=req.headers.get("x-nf-client-connection-ip");if(!ip)return false;
- try{return (await resolve("sandbox.payfast.co.za",{all:true})).some(a=>a.address===ip)}catch{return false}
+// Payfast documented ITN hosts and server ranges: https://developers.payfast.co.za/docs#ports-ips
+const ITN_HOSTS=["www.payfast.co.za","sandbox.payfast.co.za","w1w.payfast.co.za","w2w.payfast.co.za"];
+const allowedRanges=new BlockList();
+for(const [ip,bits] of [["197.97.145.144",28],["41.74.179.192",27],["102.216.36.0",28],["102.216.36.128",28],["144.126.193.139",32]])allowedRanges.addSubnet(ip,bits,"ipv4");
+export async function sourceValid(req,resolve=lookup,diagnostic=()=>{}){
+ const raw=req.headers.get("x-nf-client-connection-ip");
+ if(!raw){diagnostic("ITN_SOURCE_IP_MISSING");return false}
+ const ip=raw.replace(/^::ffff:(?=\d)/i,"");
+ if(!isIP(ip)){diagnostic("ITN_SOURCE_IP_INVALID");return false}
+ if(isIP(ip)===4&&allowedRanges.check(ip,"ipv4"))return true;
+ const results=await Promise.allSettled(ITN_HOSTS.map(async host=>resolve(host,{all:true})));
+ if(results.some(r=>r.status==="fulfilled"&&r.value.some(a=>a.address===ip)))return true;
+ if(results.some(r=>r.status==="rejected"))diagnostic("ITN_SOURCE_DNS_LOOKUP_FAILED");
+ diagnostic("ITN_SOURCE_IP_NOT_ALLOWLISTED");return false;
 }
 export async function serverValid(str,fetcher=fetch){
  try{const r=await fetcher(HOST+"/eng/query/validate",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:str,redirect:"error",signal:AbortSignal.timeout(8000)});return r.ok&&(await r.text()).trim()==="VALID"}catch{return false}
