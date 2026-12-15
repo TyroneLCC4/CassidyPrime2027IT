@@ -3,8 +3,8 @@ import {lookup} from "node:dns/promises";
 const HOST="https://sandbox.payfast.co.za";
 export function config(req){
  const url=new URL(req.url),origin=process.env.PAYFAST_SANDBOX_ORIGIN;
- // Explicitly no live or production path, including the production Netlify hostname.
- if(process.env.PAYFAST_SANDBOX_ENABLED!=="true"||process.env.CONTEXT!=="branch-deploy"||process.env.PAYFAST_ISOLATED_SANDBOX!=="true"||!origin||url.origin!==origin||origin!=="https://payment-testing--cassidyprimeit-sandbox.netlify.app")return null;
+ // Exact isolated branch hostname and explicit opt-in are mandatory; reject other contexts when supplied by the runtime.
+ if(process.env.PAYFAST_SANDBOX_ENABLED!=="true"||(process.env.CONTEXT && process.env.CONTEXT!=="branch-deploy")||process.env.PAYFAST_ISOLATED_SANDBOX!=="true"||!origin||url.origin!==origin||origin!=="https://payment-testing--cassidyprimeit-sandbox.netlify.app")return null;
  const merchantId=process.env.PAYFAST_SANDBOX_MERCHANT_ID,merchantKey=process.env.PAYFAST_SANDBOX_MERCHANT_KEY,passphrase=process.env.PAYFAST_SANDBOX_PASSPHRASE;
  if(!/^\d{6,12}$/.test(merchantId||"")||!merchantKey||!passphrase)return null;
  return {origin,merchantId,merchantKey,passphrase};
