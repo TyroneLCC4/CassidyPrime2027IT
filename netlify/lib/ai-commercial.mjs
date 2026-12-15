@@ -80,7 +80,7 @@ export async function adminView(store,now=new Date()){
  const creditReceiptsCents=orders.filter(o=>o.kind!=="service"&&o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
  const serviceReceiptsCents=revenueCents-creditReceiptsCents;
  const cost=s.costs[period]?.amountCents??null;
- return {period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
+ return {ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
 }
 
 export async function requestService(store,a,b,now=new Date()){
@@ -131,4 +131,16 @@ export async function manageJob(store,b,now=new Date()){
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100){const note=clean(b.note,300);if(!note)return fail("Enter a work note.");j.entries.push({minutes:b.minutes,note,at:now.toISOString(),by:clean(b.actor,150)});return {ok:true};}
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
  return fail("Invalid job transition or time entry.");});
+}
+
+ // Explicit administrator-reviewed links; never merge by name or email.
+export async function linkTicket(store,b,now=new Date()){
+ return change(store,s=>{
+  if(!validId(b.companyId)||!s.companies[b.companyId]||typeof b.ticketId!=="string"||b.ticketId.length>100)return fail("Unknown company or ticket.");
+  s.ticketLinks??={};
+  const previous=s.ticketLinks[b.ticketId];
+  if(b.unlink===true){if(previous?.companyId!==b.companyId)return fail("Link changed; refresh.");delete s.ticketLinks[b.ticketId];return {ok:true};}
+  if(previous&&previous.companyId!==b.companyId)return fail("Ticket already linked to another company. Review and unlink first.");
+  s.ticketLinks[b.ticketId]={companyId:b.companyId,actor:clean(b.actor,150),at:now.toISOString()};return {ok:true};
+ });
 }

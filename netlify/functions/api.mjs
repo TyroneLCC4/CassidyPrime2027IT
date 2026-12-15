@@ -261,6 +261,12 @@ export default async (req) => {
         if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
         if(!meter.originOK(req))return J({error:"Invalid origin."},403);
         const b=await body(),store=meter.storeFor(req);b.actor=me.email;
+        if(b.action==="linkTicket"){
+          if(typeof b.ticketId!=="string"||!/^CPT-[A-Za-z0-9-]+$/.test(b.ticketId)||!await getTicket(b.ticketId))return J({error:"Ticket not found."},404);
+          const result=await commercial.linkTicket(store,b);
+          if(result.ok)await audit(me.email,b.unlink===true?"crm.unlink":"crm.link",b.ticketId,b.companyId);
+          return J(result,result.ok?200:400);
+        }
         const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),quoteService:()=>commercial.quoteService(store,b),fulfilService:()=>commercial.fulfilService(store,b),job:()=>commercial.manageJob(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
         if(!Object.hasOwn(actions,b.action))return J({error:"Unknown action."},400);
         const result=await actions[b.action]();return J(result,result.ok?200:400);
