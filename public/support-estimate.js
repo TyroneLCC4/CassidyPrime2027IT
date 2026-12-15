@@ -1,0 +1,3 @@
+const type=document.querySelector("#estimate-type"),minutes=document.querySelector("#estimate-minutes"),after=document.querySelector("#estimate-after"),out=document.querySelector("#estimate-result");
+function update(){const n=Number(minutes.value);if(!Number.isInteger(n)||n<15||n>480){out.textContent="Enter 15–480 minutes.";return;}const remote=type.value==="remote",step=remote?15:30,billed=Math.max(remote?30:60,Math.ceil(n/step)*step),rate=(remote?650:850)*(after.checked?1.5:1);out.textContent=new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR"}).format(rate*billed/60)+" estimated labour · "+billed+" billable minutes";}
+for(const el of [type,minutes,after])el.addEventListener("input",update);update();

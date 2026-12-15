@@ -1,3 +1,4 @@
+import { AI_PRICES } from "./pricing.mjs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 const key="commercial/registry-v1",month=d=>d.toISOString().slice(0,7);
 const id=()=>randomBytes(12).toString("hex"),hash=s=>createHash("sha256").update(s).digest("hex");
@@ -49,10 +50,10 @@ export async function requestCredits(store,a,b,now=new Date()){
  if(!a?.company||a.member.role!=="billing"||!integer(b.credits,1,10000))return fail("Only billing contacts can request 1–10,000 additional credits.");
  return change(store,s=>{if(!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false)return fail("Account inactive.");if(Object.keys(s.orders).length>=2000)return fail("Pilot order capacity reached.");
  if(Object.values(s.orders).filter(o=>o.companyId===a.company.id&&o.state==="requested").length>=5)return fail("Please wait for existing requests to be reviewed.");
- const o={id:id(),kind:"credits",companyId:a.company.id,memberId:a.member.id,requestedCredits:b.credits,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
+ const o={id:id(),kind:"credits",companyId:a.company.id,memberId:a.member.id,requestedCredits:b.credits,state:Object.hasOwn(AI_PRICES,b.credits)?"quoted":"requested",...(Object.hasOwn(AI_PRICES,b.credits)?{credits:b.credits,amountCents:AI_PRICES[b.credits],currency:"ZAR",quotedAt:now.toISOString(),quotedBy:"approved-rate-card"}:{}),created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
 }
 export async function quoteOrder(store,b,now=new Date()){
- if(!validId(b.id)||!integer(b.credits,1,10000)||!integer(b.amountCents,1,100000000))return fail("Enter credits and an agreed positive ZAR amount in cents.");
+ if(!validId(b.id)||!integer(b.credits,1,10000)||!integer(b.amountCents,5000,100000000))return fail("AI credit quotes must be at least R50.");
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.kind==="service"||o.state!=="requested"||!active(s,o.companyId))return fail("Request is no longer available.");
  Object.assign(o,{state:"quoted",credits:b.credits,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150)});return {ok:true,order:o}});
 }
@@ -102,7 +103,7 @@ export async function fulfilService(store,b){
 }
 export async function beginSandbox(store,a,b){
  return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];
- if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||!o||o.companyId!==a.company.id||o.state!=="quoted"||!integer(o.amountCents,500,100000000))return fail("Only your own quoted order of at least R5 can be tested.");
+ if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||!o||o.companyId!==a.company.id||o.state!=="quoted"||!integer(o.amountCents,o.kind==="service"?500:5000,100000000))return fail("Only your own eligible quoted order can be tested (AI minimum R50; service minimum R5).");
  o.state="sandbox_pending";o.sandboxStartedAt=new Date().toISOString();return {ok:true,order:o}});
 }
 export async function completeSandbox(store,notice){
