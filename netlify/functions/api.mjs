@@ -1,3 +1,4 @@
+import * as staff from "../lib/staff.mjs";
 import * as payfast from "../lib/payfast.mjs";
 import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
@@ -80,6 +81,30 @@ export default async (req) => {
     const r = new URL(req.url).pathname.replace(/^\/api\/?/, "").replace(/\/$/, ""), p = r.split("/"), m = req.method;
     const body = async () => (m === "GET" ? {} : await req.json().catch(() => ({})));
 
+    // Separate staff boundary; never issue an unrestricted legacy admin cookie.
+    if(p[0]==="staff"){
+      if(new URL(req.url).hostname!=="payment-testing--cassidyprimeit-sandbox.netlify.app")return J({error:"Not found."},404);
+      const store=getStore({name:"staff-sandbox-v1",consistency:"strong"});
+      if(m!=="GET"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
+      if(r==="staff/login"&&m==="POST"){
+        const b=await body(),accountBucket="staff-account-"+createHmac("sha256",secret()).update(clip(b.email,120).toLowerCase()).digest("hex");
+        if(await limited(req,"staff-login",5,900e3)||await limited(req,accountBucket,5,900e3))return J({error:"Too many attempts."},429);
+        const result=await staff.login(store,b);if(!result.ok)return J(result,401);
+        await audit(result.account.id,"staff.login",result.account.id);
+        return J({account:result.account},200,{"set-cookie":staff.cookie(result.token)});
+      }
+      if(r==="staff/logout"&&m==="POST"){await staff.logout(store,req);return J({ok:true},200,{"set-cookie":staff.cookie()})}
+      const me=await staff.session(store,req);
+      if(r==="staff/me"&&m==="GET")return me?J({account:me}):J({error:"Not signed in."},401);
+      if(r==="staff/password"&&m==="POST"){if(!me)return J({error:"Not signed in."},401);const b=await body(),result=await staff.replacePassword(store,me,b.password);return J(result,result.ok?200:400,result.ok?{"set-cookie":staff.cookie()}:{});}
+      if(r==="staff/accounts"){
+        const legacy=adminOf(req),allowed=String(process.env.ADMIN_EMAIL||"").toLowerCase().split(",").map(x=>x.trim()).includes(String(legacy?.email||"").toLowerCase());
+        if(!(legacy&&allowed)&&!(me&&!me.mustChange&&me.role==="admin"))return J({error:"Administrator access required."},403);
+        if(m==="GET")return J(await staff.list(store));
+        if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b):await staff.update(store,b);if(result.ok)await audit(me?.id||legacy.email,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
+      }
+      return J({error:"Not found."},404);
+    }
     // ---------- PUBLIC ----------
 
     if (r === "ai/access" && ["GET","POST","DELETE"].includes(m)) {
