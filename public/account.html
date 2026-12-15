@@ -16,7 +16,7 @@ function checkoutButton(o,out){
 }
 async function load(){
  try{
-  const d=await api("ai/account"),a=d.allowance,out=h("div",{role:"status"}),credits=h("select",{},...[[15,"Troubleshooting pass — R15 / 15 requests"],[50,"Additional credits — R49 / 50 requests"],[100,"Standalone AI — R99 / 100 requests (one-off test; no renewal)"]].map(([v,l])=>h("option",{value:v},l))),btn=h("button",{class:"btn",type:"submit"},"Request quote");
+  const d=await api("ai/account"),a=d.allowance,out=h("div",{role:"status"}),credits=h("select",{},...[[50,"AI starter credits — R50 / 50 requests"],[100,"Standalone AI — R99 / 100 requests (one-off test; no renewal)"]].map(([v,l])=>h("option",{value:v},l))),btn=h("button",{class:"btn",type:"submit"},"Request quote");
   const form=h("form",{async onsubmit(e){e.preventDefault();btn.disabled=true;try{await api("ai/account/request","POST",{credits:Number(credits.value)});await load()}catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},field("AI product (quotation required; VAT excluded where applicable)",credits),btn,out);
   const serviceType=h("select",{},...["remote","onsite","project"].map(x=>h("option",{value:x},x))),summary=h("textarea",{required:true,maxlength:500,rows:4}),serviceBtn=h("button",{class:"btn",type:"submit"},"Request service quote");
   const serviceForm=h("form",{async onsubmit(e){e.preventDefault();serviceBtn.disabled=true;try{await api("ai/account/service","POST",{serviceType:serviceType.value,summary:summary.value});await load()}catch(x){out.replaceChildren(msg("err",x.message));serviceBtn.disabled=false}}},field("Service type",serviceType),field("Describe the work (no passwords or confidential data)",summary),serviceBtn);
