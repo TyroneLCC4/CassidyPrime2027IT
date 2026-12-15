@@ -131,6 +131,13 @@ export default async (req) => {
           const result=await actions[b.action]();if(result.ok)await audit(me.id,"staff.commercial."+b.action,clip(b.id||b.companyId,100));return J(result,result.ok?200:400);
         }
       }
+      if(["staff/availability","staff/recommend"].includes(r)&&["admin","manager","engineer"].includes(me.role)){
+        const engineers=(await staff.list(store)).filter(x=>x.active&&!x.mustChange&&x.role==="engineer"),cs=meter.storeFor(req);
+        if(r==="staff/availability"&&m==="GET")return J(await commercial.availabilityView(cs,me,engineers));
+        if(me.role==="engineer")return J({error:"Forbidden."},403);
+        if(m==="POST"){const b=await body();if(r==="staff/recommend")return J(await commercial.recommendStaff(cs,engineers,b));
+          const result=await commercial.saveAvailability(cs,me,b,engineers.find(x=>x.id===b.id));if(result.ok)await audit(me.id,"staff.availability",b.id);return J(result,result.ok?200:400);}
+      }
       if(r==="staff/jobs"&&m==="GET"&&["admin","manager","engineer"].includes(me.role))return J(await commercial.staffJobs(meter.storeFor(req),me));
       if(r==="staff/engineers"&&m==="GET"&&["admin","manager"].includes(me.role))return J((await staff.list(store)).filter(x=>x.active&&!x.mustChange&&x.role==="engineer").map(({id,name})=>({id,name})));
       if(r==="staff/jobs"&&m==="POST"&&["admin","manager","engineer"].includes(me.role)){

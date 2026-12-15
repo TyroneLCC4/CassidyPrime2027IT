@@ -1,3 +1,4 @@
+import * as schedule from "./schedule.mjs";
 import { AI_PRICES, estimateSupport } from "./pricing.mjs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 const key="commercial/registry-v1",month=d=>d.toISOString().slice(0,7);
@@ -156,10 +157,12 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  const j=o.job;
  if(b.step==="assign"){
  if(!["admin","manager"].includes(me.role)||!engineer||j)return fail("Assignment unavailable.");
- const start=Date.parse(String(b.start||"")+"+02:00"),duration=b.duration,end=start+duration*60000;
+ const start=schedule.localDate(b.start),duration=b.duration,end=start+duration*60000;
  if(!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480))return fail("Enter future SAST appointment and duration.");
- if(Object.values(s.orders).some(x=>x.job&&x.job.state!=="completed"&&(x.job.staffId===engineer.id||x.job.engineer.toLowerCase()===engineer.name.toLowerCase())&&Date.parse(x.job.start)<end&&Date.parse(x.job.end)>start))return fail("Overlapping booking.");
- o.job={staffId:engineer.id,engineer:engineer.name,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
+ const profile=s.availability?.[engineer.id],travel=o.serviceType==="onsite"?(profile?.travel||0):0;
+ if(!schedule.available(profile,start,end,travel))return fail("Engineer unavailable; configure working hours first.");
+ if(schedule.conflicts(s.orders,engineer,start,end,travel))return fail("Overlapping booking or travel buffer.");
+ o.job={staffId:engineer.id,engineer:engineer.name,travel,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
  }
  if(!j||!j.staffId||me.role==="engineer"&&j.staffId!==me.id)return fail("Job unavailable.");
  if(b.step==="accept"&&j.state==="scheduled"&&me.id===j.staffId){j.acceptedAt=now.toISOString();return {ok:true};}
@@ -168,4 +171,20 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
  return fail("Invalid job transition.");
  });
+}
+
+export async function availabilityView(store,me,engineers){
+ const s=await read(store);return engineers.filter(e=>me.role!=="engineer"||e.id===me.id).map(e=>({id:e.id,name:e.name,profile:s.availability?.[e.id]||null}));
+}
+export async function saveAvailability(store,me,b,engineer,now=new Date()){
+ const p=schedule.profile(b);if(!p||!engineer||!["admin","manager"].includes(me.role))return fail("Invalid availability profile.");
+ return change(store,s=>{for(const o of Object.values(s.orders)){const j=o.job;if(j?.staffId===engineer.id&&j.state!=="completed"&&Date.parse(j.end)>now.getTime()&&!schedule.available(p,Date.parse(j.start),Date.parse(j.end),Math.max(j.travel||0,o.serviceType==="onsite"?p.travel:0)))return fail("Availability conflicts with an existing booking.");}
+ s.availability??={};s.availability[engineer.id]={...p,updatedBy:me.id};return {ok:true};});
+}
+export async function recommendStaff(store,engineers,b,now=new Date()){
+ const s=await read(store),o=validId(b.id)&&s.orders[b.id],start=schedule.localDate(b.start),duration=b.duration,end=start+duration*60000;
+ if(!o||o.kind!=="service"||o.job||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state)||!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480))return [];
+ return engineers.flatMap(e=>{const p=s.availability?.[e.id],travel=o.serviceType==="onsite"?(p?.travel||0):0;if(!schedule.available(p,start,end,travel)||schedule.conflicts(s.orders,e,start,end,travel))return [];
+ const day=new Date(start+7200000).toISOString().slice(0,10),minutes=Object.values(s.orders).filter(x=>x.job?.staffId===e.id&&new Date(Date.parse(x.job.start)+7200000).toISOString().slice(0,10)===day).reduce((n,x)=>n+(Date.parse(x.job.end)-Date.parse(x.job.start))/60000,0);
+ return [{id:e.id,name:e.name,bookedMinutes:minutes,skills:p.skills}];}).sort((a,b)=>a.bookedMinutes-b.bookedMinutes||a.name.localeCompare(b.name));
 }

@@ -10,7 +10,7 @@ async function boot(){
  if(!me){const e=field("Email","email"),p=field("Password","password");show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
  if(me.mustChange){const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
  show(h("h2",{},me.name+" · "+me.role),button("Sign out",async()=>{await call("logout",{});await boot()}),...(me.role==="admin"?[button("Manage staff",accounts)]:[]));
- if(["admin","manager","engineer"].includes(me.role)){await tickets(me);await jobs(me)}
+ if(["admin","manager","engineer"].includes(me.role)){root.append(button("Availability and dispatch",()=>dispatch(me)));await tickets(me);await jobs(me)}
  if(["admin","commercial"].includes(me.role))root.append(button("Commercial records",finance));
 }
 async function accounts(){
@@ -42,4 +42,17 @@ async function finance(){
  for(const o of d.orders||[]){const card=h("section",{class:"card"},h("h3",{},o.id+" · "+o.kind),h("p",{},o.state+" · "+(o.summary||"")),h("p",{},"Quoted: R "+((o.amountCents||0)/100).toFixed(2)));
  if(o.state==="requested"&&o.kind==="service"){const amount=field("Agreed amount (ZAR)","number"),scope=field("Agreed scope");card.append(amount.node,scope.node,button("Issue quotation",async()=>{await call("commercial",{action:"quoteService",id:o.id,amountCents:Math.round(Number(amount.input.value)*100),scope:scope.input.value});await finance()}))}
  root.append(card)}
+}
+
+async function dispatch(me){
+ const profiles=await call("availability"),orders=await call("jobs");
+ show(h("h2",{},"Availability and dispatch · SAST"),button("Back",boot));
+ const fmt=n=>String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0"),local=n=>new Date(n+7200000).toISOString().slice(0,16);
+ for(const e of profiles){const p=e.profile,card=h("section",{class:"card"},h("h3",{},e.name),h("p",{},p?"Availability configured":"Not configured — bookings blocked"));
+ const days=Array.from({length:7},(_,i)=>{const f=field(["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i]+" (HH:MM-HH:MM, comma separated; blank = off)");f.input.required=false;f.input.value=(p?.days[i]||[]).map(x=>x.map(fmt).join("-")).join(",");card.append(f.node);return f.input});
+ const blocks=field("Unavailable periods (start/end, comma separated; YYYY-MM-DDTHH:MM)");blocks.input.value=(p?.blocks||[]).map(x=>local(x.start)+"/"+local(x.end)).join(",");const travel=field("Onsite travel buffer each side (minutes)","number");travel.input.value=p?.travel??0;const skills=field("Skills (comma separated)");skills.input.value=(p?.skills||[]).join(",");card.append(blocks.node,travel.node,skills.node);
+ if(me.role==="engineer"){for(const x of [...days,blocks.input,travel.input,skills.input])x.disabled=true}else card.append(button("Save availability",async()=>{await call("availability",{id:e.id,days:days.map(x=>x.value.trim()?x.value.split(",").map(y=>y.trim().split("-")):[]),blocks:blocks.input.value.trim()?blocks.input.value.split(",").map(x=>{const [start,end]=x.trim().split("/");return {start,end}}):[],travel:Number(travel.input.value),skills:skills.input.value.split(",")});await dispatch(me)}));root.append(card)}
+ root.append(h("h2",{},"Dispatch agenda"));
+ for(const o of orders.filter(x=>x.job).sort((a,b)=>a.job.start.localeCompare(b.job.start)))root.append(h("p",{},local(Date.parse(o.job.start))+" · "+o.job.engineer+" · "+o.company+" · "+o.job.state));
+ if(me.role!=="engineer")for(const o of orders.filter(x=>!x.job)){const start=field("Requested start (SAST)","datetime-local"),duration=field("Duration (minutes)","number"),out=h("div");duration.input.value="60";root.append(h("section",{class:"card"},h("h3",{},o.company+" · "+o.serviceType),start.node,duration.node,button("Find available engineers",async()=>{const b={id:o.id,start:start.input.value,duration:Number(duration.input.value)},rows=await call("recommend",b);out.replaceChildren(...(rows.length?rows.map(e=>h("p",{},e.name+" · "+e.bookedMinutes+" booked minutes",button("Assign",async()=>{await call("jobs",{...b,step:"assign",engineerId:e.id});await dispatch(me)}))):[h("p",{},"No available engineer")]))}),out))}
 }
