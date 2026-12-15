@@ -1,4 +1,4 @@
-import { AI_PRICES } from "./pricing.mjs";
+import { AI_PRICES, estimateSupport } from "./pricing.mjs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 const key="commercial/registry-v1",month=d=>d.toISOString().slice(0,7);
 const id=()=>randomBytes(12).toString("hex"),hash=s=>createHash("sha256").update(s).digest("hex");
@@ -85,10 +85,11 @@ export async function adminView(store,now=new Date()){
 
 export async function requestService(store,a,b,now=new Date()){
  const summary=clean(b.summary,500),type=b.serviceType;
+ let estimate=null;if(b.minutes!==undefined){try{estimate=estimateSupport(type,b.minutes,b.afterHours===true)}catch{return fail("Invalid labour estimate.");}}
  if(!a?.company||a.member.role!=="billing"||!["remote","onsite","project"].includes(type)||!summary)return fail("A billing contact must select a service and describe the request.");
  return change(store,s=>{if(!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false)return fail("Account inactive.");
  if(Object.keys(s.orders).length>=2000||Object.values(s.orders).filter(o=>o.companyId===a.company.id&&o.state==="requested").length>=5)return fail("Please wait for pending requests to be reviewed.");
- const o={id:id(),kind:"service",companyId:a.company.id,memberId:a.member.id,serviceType:type,summary,state:"requested",created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
+ const o={id:id(),kind:"service",companyId:a.company.id,memberId:a.member.id,serviceType:type,summary,state:"requested",...(estimate?{estimate:{...estimate,afterHours:b.afterHours===true}}:{}),created:now.toISOString()};s.orders[o.id]=o;return {ok:true,order:o}});
 }
 export async function quoteService(store,b,now=new Date()){
  const scope=clean(b.scope,500);
@@ -112,4 +113,22 @@ export async function completeSandbox(store,notice){
  if(o.state==="sandbox_paid")return o.sandboxReference===notice.reference?{ok:true}:fail("Sandbox payment already recorded.");
  if(Object.values(s.orders).some(x=>x.sandboxReference===notice.reference))return fail("Sandbox payment reference already used.");
  o.state="sandbox_paid";o.sandboxReference=notice.reference;o.sandboxPaidAt=new Date().toISOString();return {ok:true}});
+}
+
+export async function requestAppointment(store,a,b,now=new Date()){
+ const preferred=typeof b.preferred==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(b.preferred)?Date.parse(b.preferred+"+02:00"):NaN;
+ if(!Number.isFinite(preferred)||preferred<=now.getTime()||preferred>now.getTime()+90*864e5)return fail("Choose a future appointment within 90 days (South African time).");
+ return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false||!o||o.companyId!==a.company.id||o.kind!=="service"||!["requested","quoted","confirmed","sandbox_paid"].includes(o.state)||o.job?.state)return fail("Appointment request unavailable.");o.preferredAt=new Date(preferred).toISOString();return {ok:true};});
+}
+export async function manageJob(store,b,now=new Date()){
+ return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||o.kind!=="service"||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state))return fail("Only verified service orders can be scheduled.");
+ const sandbox=o.state==="sandbox_paid";
+ if(b.step==="assign"){const engineer=clean(b.engineer,100),start=Date.parse(String(b.start||"")+"+02:00"),duration=b.duration;if(!engineer||!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480)||o.job)return fail("Enter a future appointment, engineer and duration.");const end=start+duration*60000;
+ if(Object.values(s.orders).some(x=>x.job&&x.job.engineer.toLowerCase()===engineer.toLowerCase()&&x.job.sandbox===sandbox&&x.job.state!=="completed"&&Date.parse(x.job.start)<end&&Date.parse(x.job.end)>start))return fail("Engineer has an overlapping booking.");
+ o.job={engineer,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox,entries:[],assignedBy:clean(b.actor,150)};return {ok:true};}
+ const j=o.job;if(!j)return fail("Assign the job first.");
+ if(b.step==="start"&&j.state==="scheduled"){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
+ if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100){const note=clean(b.note,300);if(!note)return fail("Enter a work note.");j.entries.push({minutes:b.minutes,note,at:now.toISOString(),by:clean(b.actor,150)});return {ok:true};}
+ if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
+ return fail("Invalid job transition or time entry.");});
 }

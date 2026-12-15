@@ -106,7 +106,7 @@ export default async (req) => {
       if(!n||!await payfast.sourceValid(req)||!await payfast.serverValid(n.str))return J({error:"Notification verification failed."},400);
       const result=await commercial.completeSandbox(meter.storeFor(req),n);return J(result,result.ok?200:409);
     }
-    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout"].includes(r) && m === "POST")) {
+    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment"].includes(r) && m === "POST")) {
       if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
       if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       const store=meter.storeFor(req),a=await meter.access(store,req);
@@ -117,7 +117,7 @@ export default async (req) => {
         const c=payfast.config(req);if(!c)return J({error:"PayFast sandbox is not configured."},503);
         const result=await commercial.beginSandbox(store,a,b);return result.ok?J(payfast.checkout(c,result.order)):J(result,400);
       }
-      const result=r==="ai/account/service"?await commercial.requestService(store,a,b):await commercial.requestCredits(store,a,b);return J(result,result.ok?201:400);
+      const result=r==="ai/account/appointment"?await commercial.requestAppointment(store,a,b):r==="ai/account/service"?await commercial.requestService(store,a,b):await commercial.requestCredits(store,a,b);return J(result,result.ok?201:400);
     }
 
     if (r === "triage" && m === "POST") {
@@ -257,7 +257,7 @@ export default async (req) => {
         if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
         if(!meter.originOK(req))return J({error:"Invalid origin."},403);
         const b=await body(),store=meter.storeFor(req);b.actor=me.email;
-        const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),quoteService:()=>commercial.quoteService(store,b),fulfilService:()=>commercial.fulfilService(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
+        const actions={company:()=>commercial.createCompany(store,b,meter.plans),companyState:()=>commercial.setCompany(store,b),member:()=>commercial.issueMember(store,b),revoke:()=>commercial.revokeMember(store,b),quote:()=>commercial.quoteOrder(store,b),quoteService:()=>commercial.quoteService(store,b),fulfilService:()=>commercial.fulfilService(store,b),job:()=>commercial.manageJob(store,b),confirm:()=>commercial.confirmOrder(store,b),cancel:()=>commercial.cancelOrder(store,b),cost:()=>commercial.recordCost(store,b)};
         if(!Object.hasOwn(actions,b.action))return J({error:"Unknown action."},400);
         const result=await actions[b.action]();return J(result,result.ok?200:400);
       }
