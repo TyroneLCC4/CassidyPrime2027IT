@@ -40,7 +40,7 @@ export async function login(store,b,encryptionKey){
  if(!a||!a.active||(a.mustChange&&(!Number.isFinite(a.temporaryExpires)||a.temporaryExpires<=Date.now()))||!(/^[a-f0-9]{128}$/.test(a.hash))||!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
  const token=randomBytes(32).toString("hex"),k=digest(token),now=Date.now();
  return change(store,s=>{const current=s.accounts[a.id];if(!current?.active||current.version!==a.version)return fail("Invalid credentials.");
- if(current.mfa){const step=verifyCode(unseal(current.mfa.secret,encryptionKey),b.code,current.mfa.last,now);if(step===null)return fail("Invalid credentials or authenticator code.");current.mfa.last=step;}
+ if(current.mfa){const step=verifyCode(unseal(current.mfa.secret,encryptionKey),b.code,current.mfa.last,now);if(step===null){const code=typeof b.code==="string"?b.code.trim().toLowerCase():"";const hash=/^[a-f0-9]{32}$/.test(code)?digest(code):null;const index=hash?(current.mfa.recovery||[]).indexOf(hash):-1;if(index<0)return fail("Invalid credentials or authenticator code.");current.mfa.recovery.splice(index,1);delete current.pendingMfa;}else current.mfa.last=step;}
  for(const [id,v] of Object.entries(s.sessions))if(v.exp<=now||s.accounts[v.id]?.version!==v.version)delete s.sessions[id];
  if(Object.keys(s.sessions).length>=1000)return fail("Session capacity reached.");
  s.sessions[k]={id:a.id,version:a.version,exp:now+28800000};return {ok:true,token,account:view(current)}});
@@ -73,3 +73,13 @@ export function totp(raw,step){const b=Buffer.alloc(8);b.writeBigUInt64BE(BigInt
 function verifyCode(raw,code,last,now=Date.now()){if(typeof code!=="string"||!/^\d{6}$/.test(code))return null;const step=Math.floor(now/30000);for(const n of [step,step-1,step+1])if(n>(last??-1)&&timingSafeEqual(Buffer.from(totp(raw,n)),Buffer.from(code)))return n;return null}
 export async function beginMfa(store,me,k){const raw=randomBytes(20);return change(store,s=>{const a=s.accounts[me.id];if(!a?.active||a.version!==me.version||a.mustChange||a.mfa)return fail("MFA enrollment unavailable.");a.pendingMfa={secret:seal(raw,k),expires:Date.now()+600000};return {ok:true,secret:base32(raw)}})}
 export async function confirmMfa(store,me,code,k){return change(store,s=>{const a=s.accounts[me.id];if(!a?.active||a.version!==me.version||a.mustChange||a.mfa||!a.pendingMfa||a.pendingMfa.expires<=Date.now())return fail("Start enrollment again.");const step=verifyCode(unseal(a.pendingMfa.secret,k),code,null);if(step===null)return fail("Invalid authenticator code.");a.mfa={secret:a.pendingMfa.secret,last:step};delete a.pendingMfa;a.version++;return {ok:true}})}
+
+export async function recoveryCodes(store,me,b,k){
+ const a=(await read(store)).accounts[me.id];
+ if(!a?.active||!a.mfa||a.mustChange||a.version!==me.version||typeof b.password!=="string"||b.password.length>128)return fail("Authentication required.");
+ const candidate=await scrypt(b.password,a.salt,64);
+ if(!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ const codes=Array.from({length:8},()=>randomBytes(16).toString("hex"));
+ return change(store,s=>{const current=s.accounts[me.id];if(!current?.active||current.version!==me.version||!current.mfa)return fail("Session changed.");const step=verifyCode(unseal(current.mfa.secret,k),b.code,current.mfa.last);if(step===null)return fail("Use a fresh authenticator code.");current.mfa.last=step;current.mfa.recovery=codes.map(digest);return {ok:true,codes}});
+}
+export async function hasMfaAdmin(store){return Object.values((await read(store)).accounts).some(a=>a.active&&a.role==="admin"&&!a.mustChange&&a.mfa)}
