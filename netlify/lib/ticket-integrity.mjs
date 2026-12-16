@@ -20,3 +20,7 @@ export async function reconcileTicket(clients,audit,t){
  await flushTicketAudit(audit,t);return;
  }throw Error("CRM reconciliation busy");
 }
+
+export async function reconcileBatch(tickets,clients,audit,keys){
+ const result={ok:0,failed:0};for(const key of keys.slice(0,100)){try{const t=await tickets.get(key,{type:"json",consistency:"strong"});if(!t)continue;await reconcileTicket(clients,audit,t);result.ok++}catch{result.failed++}}return result;
+}

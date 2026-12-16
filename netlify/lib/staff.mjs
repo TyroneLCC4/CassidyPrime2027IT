@@ -102,8 +102,7 @@ export async function beginReplacement(store,me,b,k){
  const raw=randomBytes(20);
  return change(store,s=>{const x=s.accounts[me.id];if(!x?.active||x.version!==me.version||!x.mfa||x.mustChange)return fail("Session changed.");
  const step=verifyCode(unseal(x.mfa.secret,k),b.code,x.mfa.last);
- if(step===null)return fail("Fresh existing authenticator code required.");
- x.mfa.last=step;x.pendingReplacement={secret:seal(raw,k),expires:Date.now()+600000};return {ok:true,secret:base32(raw)}});
+ if(step===null){const code=typeof b.code==="string"?b.code.trim().toLowerCase():"",index=/^[a-f0-9]{32}$/.test(code)?(x.mfa.recovery||[]).indexOf(digest(code)):-1;if(index<0)return fail("Fresh authenticator or unused recovery code required.");x.mfa.recovery.splice(index,1);}else x.mfa.last=step;x.pendingReplacement={secret:seal(raw,k),expires:Date.now()+600000};return {ok:true,secret:base32(raw)}});
 }
 export async function confirmReplacement(store,me,code,k){
  return change(store,s=>{const a=s.accounts[me?.id];if(!a?.active||a.version!==me.version||a.mustChange||!a.mfa||!a.pendingReplacement||a.pendingReplacement.expires<=Date.now())return fail("Start replacement again.");
