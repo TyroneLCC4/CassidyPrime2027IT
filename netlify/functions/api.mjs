@@ -118,6 +118,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
         if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b,me):await staff.update(store,b,me);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
+      if(r==="staff/ai-passes"&&m==="POST"&&me.role==="admin"){if(!meter.enabled())return J({error:"Metering disabled."},503);const b=await body(),cs=meter.storeFor(req);if(b.action==="revoke"){const ok=await meter.revoke(cs,String(b.id||""));if(ok)await audit(me.id,"ai.pass.revoked",String(b.id));return J({ok:!!ok},ok?200:404);}return J({error:"Pass issuance requires commercial activation approval."},503);}
       if(r==="staff/ai-usage"&&m==="GET"&&me.role==="admin")return J(await meter.report(meter.storeFor(req)));
       if(r==="staff/recovery/approve"&&m==="POST"&&me.role==="admin"){if(!await staff.throttle(store,"recovery-approval-"+me.id,5))return J({error:"Too many attempts."},429);const b=await body(),result=await staff.approveRecovery(store,me,b,secret());if(result.ok)await audit(me.id,result.pending?"staff.recovery.requested":"staff.recovery.approved",b.id);return J(result,result.ok?200:400);}
       if(r==="staff/clients"&&m==="GET"&&me.role==="admin"){const {blobs}=await C().list();return J((await Promise.all(blobs.map(b=>C().get(b.key,{type:"json"})))).filter(Boolean));}

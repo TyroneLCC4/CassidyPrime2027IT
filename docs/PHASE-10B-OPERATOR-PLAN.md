@@ -1,0 +1,2 @@
+# Offline operator preparation
+Encrypted plan CLI is non-executing. Approver strings are declarations, not verified signatures. No final administrator reset or production provisioning execution utility is supplied. Existing offline provisioning rehearsal remains separate. Pagination adapter uses paginated list iterator and lexical key checkpoint; provider ordering and real SDK behavior must be verified before wiring. Worker remains 503. AI pass revocation endpoint staged; issuance blocked pending commercial approval; UI and remaining legacy parity outstanding.

@@ -131,3 +131,6 @@ test("dual recovery requires independent fresh approvals and revokes target cred
  assert.equal(result.filter(x=>x.ok&&!x.pending).length,1);
  const a=(await st.get("staff/registry-v1")).accounts[target.me.id];assert.equal(a.mfa,undefined);assert.equal(a.mustChange,true);assert.equal(a.version,target.me.version+1);assert.deepEqual(a.lastRecovery.approvers,[first.me.id,second.me.id]);
 });
+
+test("operator plan is encrypted and cannot authorize execution",async()=>{const {sealOperatorPlan,openOperatorPlan}=await import("../netlify/lib/operator-plan.mjs");const k=Buffer.alloc(32,7),p={kind:"final-admin-recovery",siteId:"synthetic",incident:"test",approvers:["a","b"],executionAuthorized:true};assert.throws(()=>sealOperatorPlan({...p,approvers:["a","a"]},k));const e=sealOperatorPlan(p,k);assert.equal(openOperatorPlan(e,k).executionAuthorized,false);assert.throws(()=>openOperatorPlan(e,Buffer.alloc(32,8)));});
+test("pagination adapter bounds page and resumes after key",async()=>{const {netlifyTicketPage}=await import("../netlify/lib/reconcile-adapter.mjs");const store={async *list(){yield {blobs:Array.from({length:120},(_,i)=>({key:"CPT-"+String(i).padStart(3,"0")}))}}};const page=netlifyTicketPage(store),a=await page(null),b=await page(a.next);assert.equal(a.keys.length,100);assert.equal(b.keys.length,20);assert.equal((await page(b.next)).next,null);});
