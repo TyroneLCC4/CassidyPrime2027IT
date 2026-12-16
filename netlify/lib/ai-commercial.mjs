@@ -74,7 +74,7 @@ export async function recordCost(store,b){
 }
 export async function clientView(store,a){
  if(!a?.company)return null;const s=await read(store);
- return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({reference,memberId,quotedBy,confirmedBy,cancelledBy,...o})=>o)};
+ return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({reference,memberId,quotedBy,confirmedBy,cancelledBy,job,...o})=>({...o,job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
 }
 export async function adminView(store,now=new Date()){
  const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
@@ -130,6 +130,7 @@ export async function manageJob(store,b,now=new Date()){
  const j=o.job;if(!j)return fail("Assign the job first.");if(j.staffId)return fail("Use the staff workspace for staff-linked jobs.");
  if(b.step==="start"&&j.state==="scheduled"){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100){const note=clean(b.note,300);if(!note)return fail("Enter a work note.");j.entries.push({minutes:b.minutes,note,at:now.toISOString(),by:clean(b.actor,150)});return {ok:true};}
+ if(b.step==="report"&&j.state==="completed"&&!j.report&&clean(b.summary,2000)&&["resolved","follow-up required"].includes(b.outcome)){j.report={summary:clean(b.summary,2000),outcome:b.outcome,minutes:j.entries.reduce((n,x)=>n+x.minutes,0),issuedAt:now.toISOString(),by:me.id};return {ok:true};}
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
  return fail("Invalid job transition or time entry.");});
 }
@@ -148,7 +149,7 @@ export async function linkTicket(store,b,now=new Date()){
 
 export async function staffJobs(store,me){
  const s=await read(store);
- return Object.values(s.orders).filter(o=>o.kind==="service"&&["confirmed","sandbox_paid"].includes(o.state)&&active(s,o.companyId)&&(me.role!=="engineer"||o.job?.staffId===me.id)).map(o=>({id:o.id,company:s.companies[o.companyId].name,serviceType:o.serviceType,summary:o.summary,sandbox:o.state==="sandbox_paid",job:o.job?{staffId:o.job.staffId,engineer:o.job.engineer,start:o.job.start,end:o.job.end,state:o.job.state,acceptedAt:o.job.acceptedAt,entries:o.job.entries}:null}));
+ return Object.values(s.orders).filter(o=>o.kind==="service"&&["confirmed","sandbox_paid"].includes(o.state)&&active(s,o.companyId)&&(me.role!=="engineer"||o.job?.staffId===me.id)).map(o=>({id:o.id,company:s.companies[o.companyId].name,serviceType:o.serviceType,summary:o.summary,sandbox:o.state==="sandbox_paid",job:o.job?{staffId:o.job.staffId,engineer:o.job.engineer,start:o.job.start,end:o.job.end,state:o.job.state,acceptedAt:o.job.acceptedAt,report:o.job.report,entries:o.job.entries}:null}));
 }
 export async function staffJobAction(store,me,b,engineer,now=new Date()){
  return change(store,s=>{
@@ -188,4 +189,11 @@ export async function recommendStaff(store,engineers,b,now=new Date()){
  return engineers.flatMap(e=>{const p=s.availability?.[e.id],travel=o.serviceType==="onsite"?(p?.travel||0):0;if(!schedule.available(p,start,end,travel)||schedule.conflicts(s.orders,e,start,end,travel))return [];
  const day=new Date(start+7200000).toISOString().slice(0,10),minutes=Object.values(s.orders).filter(x=>x.job?.staffId===e.id&&new Date(Date.parse(x.job.start)+7200000).toISOString().slice(0,10)===day).reduce((n,x)=>n+(Date.parse(x.job.end)-Date.parse(x.job.start))/60000,0);
  return [{id:e.id,name:e.name,bookedMinutes:minutes,skills:p.skills}];}).sort((a,b)=>a.bookedMinutes-b.bookedMinutes||a.name.localeCompare(b.name));
+}
+
+export async function respondServiceReport(store,a,b,now=new Date()){
+ return change(store,s=>{const o=validId(b.id)&&s.orders[b.id],r=o?.job?.report;
+ if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||s.members[a.member.id]?.revoked!==false||!o||o.companyId!==a.company.id||o.kind!=="service"||o.job.state!=="completed"||!r||r.response||!["accepted","disputed"].includes(b.decision))return fail("Report response unavailable.");
+ const note=clean(b.note,500);if(b.decision==="disputed"&&!note)return fail("Provide a reason for the dispute.");
+ r.response={decision:b.decision,note,memberId:a.member.id,at:now.toISOString()};return {ok:true};});
 }

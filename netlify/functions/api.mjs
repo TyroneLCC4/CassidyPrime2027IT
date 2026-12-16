@@ -179,7 +179,7 @@ export default async (req) => {
       const result=await commercial.completeSandbox(meter.storeFor(req),n);
       diagnostic(result.ok?"ITN_VERIFIED_SUCCESS":"ITN_ORDER_RECONCILIATION_FAILED");return J(result,result.ok?200:409);
     }
-    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment"].includes(r) && m === "POST")) {
+    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment","ai/account/report"].includes(r) && m === "POST")) {
       if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
       if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       const store=meter.storeFor(req),a=await meter.access(store,req);
@@ -190,7 +190,7 @@ export default async (req) => {
         const c=payfast.config(req);if(!c)return J({error:"PayFast sandbox is not configured."},503);
         const result=await commercial.beginSandbox(store,a,b);return result.ok?J(payfast.checkout(c,result.order)):J(result,400);
       }
-      const result=r==="ai/account/appointment"?await commercial.requestAppointment(store,a,b):r==="ai/account/service"?await commercial.requestService(store,a,b):await commercial.requestCredits(store,a,b);return J(result,result.ok?201:400);
+      const result=r==="ai/account/report"?await commercial.respondServiceReport(store,a,b):r==="ai/account/appointment"?await commercial.requestAppointment(store,a,b):r==="ai/account/service"?await commercial.requestService(store,a,b):await commercial.requestCredits(store,a,b);return J(result,result.ok?201:400);
     }
 
     if (r === "triage" && m === "POST") {
