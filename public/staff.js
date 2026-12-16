@@ -42,11 +42,14 @@ async function tickets(me){
 async function finance(){
  const d=await call("commercial");show(h("h2",{},"Commercial records"),button("Back",boot),h("p",{},"Verified receipts: R "+(d.revenueCents/100).toFixed(2)));
  root.append(h("p",{},"Sandbox payments (not revenue): R "+((d.orders||[]).filter(o=>o.state==="sandbox_paid").reduce((n,o)=>n+(o.amountCents||0),0)/100).toFixed(2)),h("p",{},"Sandbox statements only — not tax invoices."));
+ const money=n=>"R "+(n/100).toFixed(2);if(d.finance){const f=d.finance;root.append(h("section",{class:"card"},h("h3",{},"Financial overview · all orders"),h("p",{},"Open quotations (not receivables): "+money(f.quotedCents)),h("p",{},"Sandbox payments: "+money(f.sandboxPaidCents)),h("p",{},"Sandbox statements: "+money(f.sandboxStatementCents)),h("p",{},"Pending requests: "+f.pendingRequests),h("p",{},"Recorded service minutes: "+f.recordedMinutes)))}
  for(const o of d.orders||[]){const card=h("section",{class:"card"},h("h3",{},o.id+" · "+o.kind),h("p",{},o.state+" · "+(o.summary||"")),h("p",{},"Quoted: R "+((o.amountCents||0)/100).toFixed(2)));
+ if(Number.isInteger(o.estimate?.amountCents)){card.append(h("p",{},"Estimated labour: R "+(o.estimate.amountCents/100).toFixed(2)));if(Number.isInteger(o.amountCents))card.append(h("p",{},"Quote difference: R "+((o.amountCents-o.estimate.amountCents)/100).toFixed(2)+" · "+(o.varianceReason||(o.amountCents===o.estimate.amountCents?"No difference":"Historical quote — explanation not recorded"))))}
+ if(o.job)card.append(h("p",{},"Recorded work: "+(o.job.entries||[]).reduce((n,e)=>n+(e.minutes||0),0)+" minutes"));
  if(o.sourceTicketId)card.append(h("p",{},"Source ticket: "+o.sourceTicketId));
  if(o.sandboxStatement)card.append(h("p",{},"TEST statement "+o.sandboxStatement.id+" · R "+(o.sandboxStatement.amountCents/100).toFixed(2)+" · NOT A TAX INVOICE"));
  else if(o.kind==="service"&&o.state==="sandbox_paid"&&o.job?.report?.response?.decision==="accepted")card.append(button("Issue sandbox statement",async()=>{await call("commercial",{action:"statement",id:o.id});await finance()}));
- if(o.state==="requested"&&o.kind==="service"){const amount=field("Agreed amount (ZAR)","number"),scope=field("Agreed scope");card.append(amount.node,scope.node,button("Issue quotation",async()=>{await call("commercial",{action:"quoteService",id:o.id,amountCents:Math.round(Number(amount.input.value)*100),scope:scope.input.value});await finance()}))}
+ if(o.state==="requested"&&o.kind==="service"){const amount=field("Agreed amount (ZAR)","number"),scope=field("Agreed scope"),reason=field("Reason for estimate difference (if applicable)");if(Number.isInteger(o.estimate?.amountCents))amount.input.value=(o.estimate.amountCents/100).toFixed(2);card.append(amount.node,scope.node,reason.node,button("Issue quotation",async()=>{await call("commercial",{action:"quoteService",id:o.id,amountCents:Math.round(Number(amount.input.value)*100),scope:scope.input.value,varianceReason:reason.input.value});await finance()}))}
  root.append(card)}
 }
 

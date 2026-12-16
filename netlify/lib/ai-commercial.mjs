@@ -81,7 +81,9 @@ export async function adminView(store,now=new Date()){
  const creditReceiptsCents=orders.filter(o=>o.kind!=="service"&&o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
  const serviceReceiptsCents=revenueCents-creditReceiptsCents;
  const cost=s.costs[period]?.amountCents??null;
- return {ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
+ const sum=(rows)=>rows.reduce((n,o)=>n+(Number.isInteger(o.amountCents)?o.amountCents:0),0);
+ const finance={quotedCents:sum(orders.filter(o=>o.state==="quoted")),sandboxPaidCents:sum(orders.filter(o=>o.state==="sandbox_paid")),sandboxStatementCents:orders.reduce((n,o)=>n+(o.sandboxStatement?.amountCents||0),0),pendingRequests:orders.filter(o=>o.state==="requested").length,recordedMinutes:orders.filter(o=>o.kind==="service").reduce((n,o)=>n+(o.job?.entries||[]).reduce((m,e)=>m+(Number.isInteger(e.minutes)?e.minutes:0),0),0)};
+ return {finance,ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
 }
 
 export async function requestService(store,a,b,now=new Date()){
@@ -96,7 +98,9 @@ export async function quoteService(store,b,now=new Date()){
  const scope=clean(b.scope,500);
  if(!validId(b.id)||!scope||!integer(b.amountCents,1,100000000))return fail("Enter agreed service scope and total ZAR amount in cents.");
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="requested"||!active(s,o.companyId))return fail("Service request unavailable.");
- Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150)});return {ok:true,order:o}});
+ const varianceReason=clean(b.varianceReason,500);
+ if(Number.isInteger(o.estimate?.amountCents)&&o.estimate.amountCents!==b.amountCents&&!varianceReason)return fail("Explain the difference between estimated labour and the agreed quotation.");
+ Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150),...(varianceReason?{varianceReason}:{})});return {ok:true,order:o}});
 }
 export async function fulfilService(store,b){
  return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="confirmed")return fail("Only confirmed services can be updated.");
