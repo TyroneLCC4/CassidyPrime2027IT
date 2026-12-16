@@ -127,7 +127,7 @@ export default async (req) => {
         const cs=meter.storeFor(req);
         if(m==="GET")return J(await commercial.adminView(cs));
         if(m==="POST"){const b=await body();b.actor=me.id;
-          const actions={statement:()=>commercial.sandboxStatement(cs,me,b),quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
+          const actions={sandboxCost:()=>commercial.recordSandboxCost(cs,me,b),statement:()=>commercial.sandboxStatement(cs,me,b),quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
           if(!Object.hasOwn(actions,b.action))return J({error:"Forbidden action."},403);
           const result=await actions[b.action]();if(result.ok)await audit(me.id,"staff.commercial."+b.action,clip(b.id||b.companyId,100));return J(result,result.ok?200:400);
         }

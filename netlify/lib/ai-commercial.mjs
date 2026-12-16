@@ -83,7 +83,7 @@ export async function adminView(store,now=new Date()){
  const cost=s.costs[period]?.amountCents??null;
  const sum=(rows)=>rows.reduce((n,o)=>n+(Number.isInteger(o.amountCents)?o.amountCents:0),0);
  const finance={quotedCents:sum(orders.filter(o=>o.state==="quoted")),sandboxPaidCents:sum(orders.filter(o=>o.state==="sandbox_paid")),sandboxStatementCents:orders.reduce((n,o)=>n+(o.sandboxStatement?.amountCents||0),0),pendingRequests:orders.filter(o=>o.state==="requested").length,recordedMinutes:orders.filter(o=>o.kind==="service").reduce((n,o)=>n+(o.job?.entries||[]).reduce((m,e)=>m+(Number.isInteger(e.minutes)?e.minutes:0),0),0)};
- return {finance,ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
+ return {sandboxCostReport:sandboxCostReport(s),finance,ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
 }
 
 export async function requestService(store,a,b,now=new Date()){
@@ -236,4 +236,35 @@ export async function sandboxStatement(store,me,b,now=new Date()){
  o.sandboxStatement={id:"TEST-"+o.id,amountCents:o.amountCents,currency:"ZAR",issuedAt:now.toISOString(),issuedBy:me.id,description:o.scope||o.summary,notTaxInvoice:true};
  return {ok:true,statement:o.sandboxStatement};
  });
+}
+
+export async function recordSandboxCost(store,me,b,now=new Date()){
+ if(!["admin","commercial"].includes(me.role))return fail("Forbidden.");
+ const note=clean(b.note,300),reference=clean(b.reference,80);
+ if(!note||!safeRef(reference)||!integer(b.amountCents,0,100000000))return fail("Enter a valid synthetic cost, explanation and unique reference.");
+ return change(store,s=>{
+ s.sandboxCosts??={};
+ const ref=reference.toUpperCase();
+ if(Object.hasOwn(s.sandboxCosts,ref))return fail("Cost reference already used.");
+ if(Object.keys(s.sandboxCosts).length>=2000)return fail("Cost ledger capacity reached.");
+ const o=b.kind==="overhead"?null:s.orders[b.id];
+ if(b.kind!=="overhead"&&(!o||o.kind!=="service"||o.state!=="sandbox_paid"||o.job?.state!=="completed"))return fail("Select a completed sandbox-paid service.");
+ if(!["labour","travel","parking","materials","subcontractor","other","overhead"].includes(b.kind))return fail("Invalid cost category.");
+ let amountCents=b.amountCents,minutes=null;
+ if(b.kind==="labour"){
+ if(Object.values(s.sandboxCosts).some(x=>x.orderId===o.id&&x.kind==="labour"))return fail("Labour cost already recorded.");
+ minutes=(o.job.entries||[]).reduce((n,e)=>n+(Number.isSafeInteger(e.minutes)&&e.minutes>0?e.minutes:0),0);
+ if(!minutes)return fail("Recorded work time required.");
+ amountCents=Math.round(minutes*b.amountCents/60);
+ }
+ const entry={reference:ref,kind:b.kind,orderId:o?.id||null,amountCents,note,minutes,...(b.kind==="labour"?{hourlyCostCents:b.amountCents}:{}),at:now.toISOString(),by:me.id,sandbox:true};
+ s.sandboxCosts[ref]=entry;return {ok:true,entry};
+ });
+}
+function sandboxCostReport(s){
+ const entries=Object.values(s.sandboxCosts||{}),jobs=Object.values(s.orders).filter(o=>o.kind==="service"&&o.state==="sandbox_paid"&&o.job?.state==="completed").map(o=>{
+ const costs=entries.filter(e=>e.orderId===o.id),labour=costs.find(e=>e.kind==="labour"),direct=costs.filter(e=>e.kind!=="labour").reduce((n,e)=>n+e.amountCents,0);
+ return {id:o.id,amountCents:o.amountCents,labourCents:labour?.amountCents??null,directCents:direct,contributionCents:labour?o.amountCents-labour.amountCents-direct:null};
+ });
+ return {entries,jobs,overheadCents:entries.filter(e=>e.kind==="overhead").reduce((n,e)=>n+e.amountCents,0),recordedContributionCents:jobs.filter(j=>j.contributionCents!==null).reduce((n,j)=>n+j.contributionCents,0),uncostedJobs:jobs.filter(j=>j.contributionCents===null).length};
 }
