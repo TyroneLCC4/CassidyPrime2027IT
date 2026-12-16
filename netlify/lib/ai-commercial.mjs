@@ -148,21 +148,22 @@ export async function linkTicket(store,b,now=new Date()){
 
 export async function staffJobs(store,me){
  const s=await read(store);
- return Object.values(s.orders).filter(o=>o.kind==="service"&&["confirmed","sandbox_paid"].includes(o.state)&&active(s,o.companyId)&&(me.role!=="engineer"||o.job?.staffId===me.id)).map(o=>({id:o.id,company:s.companies[o.companyId].name,serviceType:o.serviceType,summary:o.summary,sandbox:o.state==="sandbox_paid",job:o.job?{staffId:o.job.staffId,engineer:o.job.engineer,start:o.job.start,end:o.job.end,state:o.job.state,entries:o.job.entries}:null}));
+ return Object.values(s.orders).filter(o=>o.kind==="service"&&["confirmed","sandbox_paid"].includes(o.state)&&active(s,o.companyId)&&(me.role!=="engineer"||o.job?.staffId===me.id)).map(o=>({id:o.id,company:s.companies[o.companyId].name,serviceType:o.serviceType,summary:o.summary,sandbox:o.state==="sandbox_paid",job:o.job?{staffId:o.job.staffId,engineer:o.job.engineer,start:o.job.start,end:o.job.end,state:o.job.state,acceptedAt:o.job.acceptedAt,entries:o.job.entries}:null}));
 }
 export async function staffJobAction(store,me,b,engineer,now=new Date()){
  return change(store,s=>{
  const o=validId(b.id)&&s.orders[b.id];
  if(!o||o.kind!=="service"||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state))return fail("Job unavailable.");
  const j=o.job;
- if(b.step==="assign"){
- if(!["admin","manager"].includes(me.role)||!engineer||j)return fail("Assignment unavailable.");
+ if(["assign","reschedule"].includes(b.step)){
+ if(!["admin","manager"].includes(me.role)||!engineer||(b.step==="assign"?!!j:!j||j.state!=="scheduled"||!j.staffId||!clean(b.reason,300)))return fail("Assignment unavailable.");
  const start=schedule.localDate(b.start),duration=b.duration,end=start+duration*60000;
  if(!Number.isFinite(start)||start<=now.getTime()||!integer(duration,15,480))return fail("Enter future SAST appointment and duration.");
  const profile=s.availability?.[engineer.id],travel=o.serviceType==="onsite"?(profile?.travel||0):0;
  if(!schedule.available(profile,start,end,travel))return fail("Engineer unavailable; configure working hours first.");
- if(schedule.conflicts(s.orders,engineer,start,end,travel))return fail("Overlapping booking or travel buffer.");
- o.job={staffId:engineer.id,engineer:engineer.name,travel,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
+ if(schedule.conflicts(Object.fromEntries(Object.entries(s.orders).filter(([id])=>id!==o.id)),engineer,start,end,travel))return fail("Overlapping booking or travel buffer.");
+ const history=j?[...(j.history||[]),{staffId:j.staffId,engineer:j.engineer,start:j.start,end:j.end,reason:clean(b.reason,300),by:me.id,at:now.toISOString()}]:[];if(history.length>100)return fail("Reschedule limit reached.");
+ o.job={history,staffId:engineer.id,engineer:engineer.name,travel,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
  }
  if(!j||!j.staffId||me.role==="engineer"&&j.staffId!==me.id)return fail("Job unavailable.");
  if(b.step==="accept"&&j.state==="scheduled"&&me.id===j.staffId){j.acceptedAt=now.toISOString();return {ok:true};}

@@ -68,6 +68,12 @@ async function dispatch(me){
  for(const o of bookings)day.append(h("p",{},local(Date.parse(o.job.start)).slice(11)+"–"+local(Date.parse(o.job.end)).slice(11)+" · "+o.job.engineer+" · "+o.company+" · "+o.job.state));if(!bookings.length)day.append(h("p",{},"No bookings"));grid.append(day)}}
  calendar.append(weekLabel,button("Previous week",()=>{offset--;drawWeek()}),button("This week",()=>{offset=0;drawWeek()}),button("Next week",()=>{offset++;drawWeek()}),grid);root.append(calendar);drawWeek();
  root.append(h("h2",{},"Dispatch agenda"));
+ if(me.role!=="engineer")for(const o of orders.filter(x=>x.job?.staffId&&x.job.state==="scheduled")){
+ const select=h("select",{"aria-label":"Engineer"},...profiles.map(e=>h("option",{value:e.id},e.name)));select.value=o.job.staffId;
+ const start=field("New appointment (SAST)","datetime-local"),duration=field("Duration (minutes)","number"),reason=field("Reason for change");start.input.value=local(Date.parse(o.job.start));duration.input.value=String((Date.parse(o.job.end)-Date.parse(o.job.start))/60000);
+ root.append(h("section",{class:"card"},h("h3",{},"Reschedule · "+o.company),select,start.node,duration.node,reason.node,button("Confirm change",async()=>{await call("jobs",{id:o.id,step:"reschedule",engineerId:select.value,start:start.input.value,duration:Number(duration.input.value),reason:reason.input.value});await dispatch(me)})));
+ }
+
  for(const o of orders.filter(x=>x.job).sort((a,b)=>a.job.start.localeCompare(b.job.start)))root.append(h("p",{},local(Date.parse(o.job.start))+" · "+o.job.engineer+" · "+o.company+" · "+o.job.state));
  if(me.role!=="engineer")for(const o of orders.filter(x=>!x.job)){const start=field("Requested start (SAST)","datetime-local"),duration=field("Duration (minutes)","number"),out=h("div");duration.input.value="60";root.append(h("section",{class:"card"},h("h3",{},o.company+" · "+o.serviceType),start.node,duration.node,button("Find available engineers",async()=>{const b={id:o.id,start:start.input.value,duration:Number(duration.input.value)},rows=await call("recommend",b);out.replaceChildren(...(rows.length?rows.map(e=>h("p",{},e.name+" · "+e.bookedMinutes+" booked minutes",button("Assign",async()=>{await call("jobs",{...b,step:"assign",engineerId:e.id});await dispatch(me)}))):[h("p",{},"No available engineer")]))}),out))}
 }
