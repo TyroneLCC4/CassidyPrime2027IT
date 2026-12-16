@@ -83,10 +83,8 @@ export default async (req) => {
     return J({error:"Production candidate is not activated."},503);
     if(!sandboxRequest(req,process.env.CONTEXT))return J({error:"Not found."},404);
     if(p[0]==="admin"&&m!=="GET"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
-    if(p[0]==="admin"&&r!=="admin/logout"){
-      const individual=await staff.session(getStore({name:"staff-sandbox-v1",consistency:"strong"}),req);
-      if(!legacyStaffAllowed(individual))return J({error:"Sign in to the individual MFA administrator workspace first."},403);
-    }
+    // Legacy shared credentials and cookies are not accepted by the candidate.
+    if(p[0]==="admin")return J({error:"Legacy administration retired. Use the individual staff workspace."},410);
     const body = async () => (m === "GET" ? {} : await req.json().catch(() => ({})));
 
     // Separate staff boundary; never issue an unrestricted legacy admin cookie.
@@ -321,15 +319,6 @@ export default async (req) => {
     }
 
     // ---------- ADMIN AUTH ----------
-    if (r === "admin/login" && m === "POST") {
-      if (await limited(req, "login", 5, 900e3, true)) return J({ error: "Too many failed attempts. Try again in 15 minutes." }, 429);
-      const b = await body(), emails = (process.env.ADMIN_EMAIL || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean), pw = process.env.ADMIN_PASSWORD || "";
-      const ok = pw.length >= 10 && emails.includes(clip(b.email, 120).toLowerCase()) && same(b.password || "", pw);
-      if (!ok) { await bump(req, "login", 900e3); await audit(clip(b.email, 120) || "unknown", "login.failed", "-"); return J({ error: "Invalid credentials." }, 401); }
-      const email = clip(b.email, 120).toLowerCase(), tok = sign({ email, exp: Date.now() + 8 * 3600e3 });
-      await audit(email, "login.ok", "-");
-      return J({ email }, 200, { "set-cookie": `cpt_s=${tok}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800` });
-    }
     if (r === "admin/logout") return J({ ok: true }, 200, { "set-cookie": "cpt_s=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0" });
 
     if (p[0] === "admin") {

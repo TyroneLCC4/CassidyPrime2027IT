@@ -76,3 +76,5 @@ test("staff administration rejects absent actor and protects last MFA administra
  assert.equal((await staff.update(st,{id:remaining.id,action:"role",role:"engineer"},{id:remaining.id,version:1})).ok,false);
  assert.equal((await staff.update(st,{id:remaining.id,action:"reset"},{id:remaining.id,version:1})).ok,false);
 });
+
+test("production identity rejects preview, sandbox and mismatched project",async()=>{const {productionIdentity,productionStoreName}=await import("../netlify/lib/production-policy.mjs");const env={CONTEXT:"production",SITE_ID:"expected",CPIT_PRODUCTION_SITE_ID:"expected"},req=new Request("https://cassidyprimeit.co.za/api/staff/me");assert.equal(productionIdentity(req,env),true);assert.equal(productionIdentity(req,{...env,CONTEXT:"branch-deploy"}),false);assert.equal(productionIdentity(req,{...env,SITE_ID:"other"}),false);assert.equal(productionIdentity(req,{}),false);assert.equal(productionIdentity(new Request("https://payment-testing--cassidyprimeit-sandbox.netlify.app/api/staff/me"),env),false);assert.equal(productionStoreName("staff"),"staff-production-v1");assert.throws(()=>productionStoreName("staff-sandbox-v1"));});
