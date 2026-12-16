@@ -156,6 +156,11 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  const o=validId(b.id)&&s.orders[b.id];
  if(!o||o.kind!=="service"||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state))return fail("Job unavailable.");
  const j=o.job;
+ if(b.step==="linkLegacy"){
+ if(!["admin","manager"].includes(me.role)||!engineer||!j||j.staffId||j.state!=="completed"||!clean(b.reason,300))return fail("Only completed legacy jobs can be linked with a reason.");
+ j.legacyAssignment={engineer:j.engineer,linkedBy:me.id,linkedAt:now.toISOString(),reason:clean(b.reason,300)};
+ j.staffId=engineer.id;j.engineer=engineer.name;return {ok:true};
+ }
  if(["assign","reschedule"].includes(b.step)){
  if(!["admin","manager"].includes(me.role)||!engineer||(b.step==="assign"?!!j:!j||j.state!=="scheduled"||!j.staffId||!clean(b.reason,300)))return fail("Assignment unavailable.");
  const start=schedule.localDate(b.start),duration=b.duration,end=start+duration*60000;
