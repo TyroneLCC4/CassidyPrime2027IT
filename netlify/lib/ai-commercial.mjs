@@ -210,3 +210,26 @@ export async function respondServiceReport(store,a,b,now=new Date()){
  const note=clean(b.note,500);if(b.decision==="disputed"&&!note)return fail("Provide a reason for the dispute.");
  r.response={decision:b.decision,note,memberId:a.member.id,at:now.toISOString()};return {ok:true};});
 }
+
+export async function ticketService(store,me,t,b,now=new Date()){
+ const summary=clean(b.summary,500);
+ if(!["admin","manager"].includes(me.role)||!summary||!["remote","onsite","project"].includes(b.serviceType))return fail("Select service type and customer-visible scope.");
+ return change(store,s=>{
+ const companyId=s.ticketLinks?.[t.id]?.companyId;
+ if(!companyId||!active(s,companyId))return fail("Link this ticket to an active CRM company first.");
+ if(Object.values(s.orders).some(o=>o.sourceTicketId===t.id&&o.state!=="cancelled"))return fail("A service order already exists for this ticket.");
+ if(Object.keys(s.orders).length>=2000)return fail("Order limit reached.");
+ const o={id:id(),kind:"service",companyId,sourceTicketId:t.id,serviceType:b.serviceType,summary,state:"requested",created:now.toISOString(),requestedBy:me.id};
+ s.orders[o.id]=o;return {ok:true,order:o};
+ });
+}
+export async function sandboxStatement(store,me,b,now=new Date()){
+ if(!["admin","commercial"].includes(me.role))return fail("Forbidden.");
+ return change(store,s=>{
+ const o=s.orders[b.id];
+ if(!o||o.kind!=="service"||o.state!=="sandbox_paid"||o.job?.report?.response?.decision!=="accepted"||!integer(o.amountCents,500,100000000))return fail("A sandbox-paid service with accepted report is required.");
+ if(o.sandboxStatement)return {ok:true,statement:o.sandboxStatement};
+ o.sandboxStatement={id:"TEST-"+o.id,amountCents:o.amountCents,currency:"ZAR",issuedAt:now.toISOString(),issuedBy:me.id,description:o.scope||o.summary,notTaxInvoice:true};
+ return {ok:true,statement:o.sandboxStatement};
+ });
+}

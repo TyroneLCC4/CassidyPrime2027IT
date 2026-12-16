@@ -111,6 +111,7 @@ export default async (req) => {
         if(m==="GET"){const {blobs}=await ts.list({prefix:"CPT-"});const rows=(await Promise.all(blobs.map(x=>ts.get(x.key,{type:"json"})))).filter(t=>t&&(me.role!=="engineer"||t.staffId===me.id));return J(rows.map(view));}
         if(m==="POST"){
           const b=await body();if(typeof b.id!=="string"||!/^CPT-[A-Z0-9-]{1,26}$/.test(b.id))return J({error:"Ticket unavailable."},404);
+          if(b.action==="service"){if(me.role==="engineer")return J({error:"Forbidden."},403);if(!commercial.enabled()||!meter.enabled())return J({error:"Commercial pilot disabled."},503);const t=await ts.get(b.id,{type:"json"});if(!t)return J({error:"Ticket unavailable."},404);const result=await commercial.ticketService(meter.storeFor(req),me,t,b);if(result.ok)await audit(me.id,"staff.ticket.service",t.id);return J(result,result.ok?201:400);}
           let engineer=null;if(b.action==="assign"){if(me.role==="engineer")return J({error:"Forbidden."},403);engineer=(await staff.list(store)).find(x=>x.id===b.engineerId&&x.active&&!x.mustChange&&x.role==="engineer");if(!engineer)return J({error:"Select an active engineer."},400);}
           for(let i=0;i<8;i++){const prev=await ts.getWithMetadata(b.id,{type:"json",consistency:"strong"}),t=prev?.data;if(!t||(me.role==="engineer"&&t.staffId!==me.id))return J({error:"Ticket unavailable."},404);
           const now=new Date().toISOString();t.timeline??=[];
@@ -126,7 +127,7 @@ export default async (req) => {
         const cs=meter.storeFor(req);
         if(m==="GET")return J(await commercial.adminView(cs));
         if(m==="POST"){const b=await body();b.actor=me.id;
-          const actions={quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
+          const actions={statement:()=>commercial.sandboxStatement(cs,me,b),quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
           if(!Object.hasOwn(actions,b.action))return J({error:"Forbidden action."},403);
           const result=await actions[b.action]();if(result.ok)await audit(me.id,"staff.commercial."+b.action,clip(b.id||b.companyId,100));return J(result,result.ok?200:400);
         }
