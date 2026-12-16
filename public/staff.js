@@ -4,14 +4,44 @@ const field=(label,type="text")=>{const input=h("input",{type,required:true});re
 const button=(label,fn)=>h("button",{class:"btn",type:"button",onclick:()=>run(fn)},label);
 const status=h("p",{role:"status"});
 async function run(fn){try{status.textContent="";await fn()}catch(e){status.textContent=e.message}}
-function show(...nodes){root.replaceChildren(...nodes,status)}
+let session=null;
+function show(...nodes){
+ const nav=document.querySelector("#workspace-nav");nav.replaceChildren();
+ if(session&&!session.mustChange){
+ const me=session,ops=["admin","manager","engineer"].includes(me.role),commercial=["admin","commercial"].includes(me.role);
+ const open=(label,fn)=>nav.append(button(label,fn));
+ open("Overview",()=>overview(me));
+ if(ops){open("Support tickets",async()=>{show();await tickets(me)});open("Service jobs",async()=>{show();await jobs(me)});open("Availability & dispatch",()=>dispatch(me))}
+ if(commercial)open("Commercial & finance",finance);
+ if(me.role==="admin"){open("Staff accounts",accounts);nav.append(h("a",{href:"/admin.html"},"Legacy workbench · separate sign-in"),h("a",{href:"/commercial-admin.html"},"Legacy commercial tools · separate sign-in"))}
+ open("Sign out",async()=>{await call("logout",{});session=null;await boot()});
+ }
+ root.replaceChildren(h("div",{class:"workspace-identity"},session?session.name+" · "+session.role:"Secure staff access"),status,...nodes);
+}
+async function overview(me){
+ show(h("h1",{},"Management overview"),h("p",{},"Select a workspace to manage your assigned responsibilities."));
+ const tiles=h("div",{class:"workspace-tiles"});root.append(tiles);
+ const tile=(label,value,detail,fn)=>tiles.append(h("section",{class:"card"},h("h3",{},label),h("strong",{class:"workspace-metric"},String(value)),h("p",{},detail),button("Open "+label,fn)));
+ if(["admin","manager","engineer"].includes(me.role)){
+ const [t,o]=await Promise.all([call("tickets"),call("jobs")]);
+ tile("Support tickets",t.length,"Visible to your role",async()=>{show();await tickets(me)});
+ tile("Service jobs",o.length,"Eligible service orders",async()=>{show();await jobs(me)});
+ tile("Active appointments",o.filter(x=>["scheduled","in progress"].includes(x.job?.state)).length,"Scheduled or in progress",()=>dispatch(me));
+ }
+ if(["admin","commercial"].includes(me.role)){
+ const d=await call("commercial");
+ tile("Commercial records",d.orders.length,"Quotes and orders",finance);
+ tile("Sandbox payments","R "+(d.finance.sandboxPaidCents/100).toFixed(2),"Test payments only",finance);
+ tile("Recorded contribution","R "+((d.sandboxCostReport?.recordedContributionCents||0)/100).toFixed(2),"Synthetic costs; may be incomplete",finance);
+ }
+}
+
 async function boot(){
  let me;try{me=(await call("me")).account}catch{}
- if(!me){const e=field("Email","email"),p=field("Password","password");show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
- if(me.mustChange){const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
- show(h("h2",{},me.name+" · "+me.role),button("Sign out",async()=>{await call("logout",{});await boot()}),...(me.role==="admin"?[button("Manage staff",accounts)]:[]));
- if(["admin","manager","engineer"].includes(me.role)){root.append(button("Availability and dispatch",()=>dispatch(me)),button("Support tickets",async()=>{show(button("Back",boot));await tickets(me)}),button("Service jobs",async()=>{show(button("Back",boot));await jobs(me)}));await tickets(me);await jobs(me)}
- if(["admin","commercial"].includes(me.role))root.append(button("Commercial records",finance));
+ if(!me){session=null;const e=field("Email","email"),p=field("Password","password");show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
+ if(me.mustChange){session=null;const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
+ session=me;await overview(me);
+
 }
 async function accounts(){
  const rows=await call("accounts"),n=field("Name"),e=field("Email","email"),role=h("select",{"aria-label":"Role"},...["admin","manager","engineer","commercial"].map(x=>h("option",{value:x},x)));
