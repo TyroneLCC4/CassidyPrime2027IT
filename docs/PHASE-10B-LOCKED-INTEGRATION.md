@@ -1,0 +1,2 @@
+# Locked integration
+AI pass UI and issuance route staged behind unconditional API lock and separate issuance flag. Scheduled runner integrates synthetic pagination and checkpoint; real SDK ordering remains unverified. Offline inspection CLI refuses execution; production provisioning and final administrator reset write paths are not implemented. Legacy fulfilment, job, cost, ticket priority/hours and other capability parity require review. No production execution.

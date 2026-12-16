@@ -13,7 +13,7 @@ function show(...nodes){
  open("Overview",()=>overview(me));
  if(ops){open("Support tickets",async()=>{show();await tickets(me)});open("Service jobs",async()=>{show();await jobs(me)});open("Availability & dispatch",()=>dispatch(me))}
  if(commercial)open("Commercial & finance",finance);
- if(me.role==="admin"){open("Staff accounts",accounts);open("CRM and audit",adminRecords);open("Staff recovery",staffRecovery);open("AI usage",async()=>{const d=await call("ai-usage");show(h("h2",{},"AI usage"),h("pre",{},JSON.stringify(d,null,2)))})}
+ if(me.role==="admin"){open("Staff accounts",accounts);open("CRM and audit",adminRecords);open("Staff recovery",staffRecovery);open("AI usage and passes",aiAdministration)}
  open("Replace authenticator",()=>{const p=field("Current password","password"),c=field("Fresh authenticator or unused recovery code");show(h("h2",{},"Replace authenticator"),p.node,c.node,button("Start replacement",async()=>{const r=await call("mfa/replace/begin",{password:p.input.value,code:c.input.value});p.input.value="";c.input.value="";const n=field("New authenticator code");show(h("h2",{},"Confirm new authenticator"),h("p",{},"Add this key to your authenticator. Existing authenticator remains active until confirmation."),h("p",{},r.secret),n.node,button("Confirm replacement",async()=>{await call("mfa/replace/confirm",{code:n.input.value});session=null;await boot()}),button("Cancel",()=>overview(me)))}))});
  open("Recovery codes",()=>{const p=field("Current password","password"),c=field("Fresh authenticator code");show(h("h2",{},"Recovery codes"),h("p",{},"Generating new codes invalidates all previous codes. Store them offline. Each code can be used once with your password."),p.node,c.node,button("Generate recovery codes",async()=>{const r=await call("mfa/recovery",{password:p.input.value,code:c.input.value});show(h("h2",{},"Save these recovery codes now"),h("p",{},"These codes will not be displayed again."),...r.codes.map(x=>h("p",{},x)),button("Done",()=>overview(me))) }))});
  open("Sign out",async()=>{await call("logout",{});session=null;await boot()});
@@ -132,4 +132,9 @@ async function adminRecords(){
 async function staffRecovery(){
  const id=field("Affected staff ID"),reason=field("Verified identity and recovery reason"),p=field("Your current password","password"),c=field("Your fresh authenticator code");
  show(h("h2",{},"Dual administrator recovery"),h("p",{},"Verify identity independently before approval. Two different administrators other than the affected account must approve within 15 minutes."),id.node,reason.node,p.node,c.node,button("Approve recovery",async()=>{const r=await call("recovery/approve",{id:id.input.value,reason:reason.input.value,password:p.input.value,code:c.input.value});p.input.value="";c.input.value="";show(h("h2",{},r.pending?"Awaiting independent second approval":"Recovery authorized"),r.pending?h("p",{},"Second administrator must sign in separately."):h("p",{},"Temporary credential issued. Secure delivery is required; never send through ordinary email."),r.pending?null:h("p",{},r.temporary),button("Done",()=>overview(session))) }));
+}
+
+async function aiAdministration(){
+ const d=await call("ai-usage"),id=field("Pass ID"),plan=field("Approved plan identifier");
+ show(h("h2",{},"AI usage and passes"),h("pre",{},JSON.stringify(d,null,2)),id.node,button("Revoke pass",async()=>{await call("ai-passes",{action:"revoke",id:id.input.value});await aiAdministration()}),plan.node,button("Issue pass",async()=>{const r=await call("ai-passes",{action:"issue",plan:plan.input.value});show(h("h2",{},"Pass issued"),h("p",{},"Deliver securely; do not log or email access credentials."),h("pre",{},JSON.stringify(r,null,2)),button("Done",aiAdministration))}));
 }
