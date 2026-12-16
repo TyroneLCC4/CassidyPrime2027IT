@@ -113,12 +113,12 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       if(["staff/mfa/replace/begin","staff/mfa/replace/confirm"].includes(r)&&m==="POST"){if(!me||me.mustChange||!me.mfaEnabled)return J({error:"MFA staff session required."},403);if(!await staff.throttle(store,"replace-"+me.id,5))return J({error:"Too many attempts."},429);const b=await body(),confirm=r.endsWith("/confirm"),result=confirm?await staff.confirmReplacement(store,me,b.code,secret()):await staff.beginReplacement(store,me,b,secret());if(result.ok&&confirm)await audit(me.id,"staff.mfa.replaced",me.id);return J(result,result.ok?200:400,result.ok&&confirm?{"set-cookie":staff.cookie()}:{});}
       if(r==="staff/mfa/recovery"&&m==="POST"){if(!me||me.mustChange||!me.mfaEnabled)return J({error:"MFA staff session required."},403);if(!await staff.throttle(store,"recovery-"+me.id,5))return J({error:"Too many attempts."},429);const result=await staff.recoveryCodes(store,me,await body(),secret());if(result.ok)await audit(me.id,"staff.mfa.recovery.generated",me.id);return J(result,result.ok?200:400);}
       if(r==="staff/accounts"){
-        const legacy=adminOf(req),allowed=String(process.env.ADMIN_EMAIL||"").toLowerCase().split(",").map(x=>x.trim()).includes(String(legacy?.email||"").toLowerCase());
         if(!legacyStaffAllowed(me))return J({error:"Individual MFA administrator access required."},403);
         if(m==="GET")return J(await staff.list(store));
         if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b,me):await staff.update(store,b,me);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
+      if(r==="staff/ai-usage"&&m==="GET"&&me.role==="admin")return J(await meter.report(meter.storeFor(req)));
       if(r==="staff/clients"&&m==="GET"&&me.role==="admin"){const {blobs}=await C().list();return J((await Promise.all(blobs.map(b=>C().get(b.key,{type:"json"})))).filter(Boolean));}
       if(r==="staff/audit"&&m==="GET"&&me.role==="admin"){const {blobs}=await A().list();const rows=(await Promise.all(blobs.map(b=>A().get(b.key,{type:"json"})))).filter(Boolean);return J(rows.sort((x,y)=>String(y.at).localeCompare(String(x.at))).slice(0,200));}
       if(r==="staff/ticket-reconcile"&&m==="POST"&&me.role==="admin"){const b=await body(),t=await getTicket(b.id);if(!t)return J({error:"Ticket not found."},404);await reconcileTicket(C(),A(),t);return J({ok:true});}
@@ -144,6 +144,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
         const cs=meter.storeFor(req);
         if(m==="GET")return J(await commercial.adminView(cs));
         if(m==="POST"){const b=await body();b.actor=me.id;
+          if(b.action==="linkTicket"){if(typeof b.ticketId!=="string"||!/^CPT-[A-Za-z0-9-]+$/.test(b.ticketId)||!await getTicket(b.ticketId))return J({error:"Ticket not found."},404);const result=await commercial.linkTicket(cs,b);if(result.ok)await audit(me.id,b.unlink===true?"crm.unlink":"crm.link",b.ticketId,b.companyId);return J(result,result.ok?200:400);}
           const actions={sandboxCost:()=>commercial.recordSandboxCost(cs,me,b),statement:()=>commercial.sandboxStatement(cs,me,b),quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
           if(!Object.hasOwn(actions,b.action))return J({error:"Forbidden action."},403);
           const result=await actions[b.action]();if(result.ok)await audit(me.id,"staff.commercial."+b.action,clip(b.id||b.companyId,100));return J(result,result.ok?200:400);

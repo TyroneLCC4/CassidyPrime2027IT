@@ -24,3 +24,15 @@ export async function reconcileTicket(clients,audit,t){
 export async function reconcileBatch(tickets,clients,audit,keys){
  const result={ok:0,failed:0};for(const key of keys.slice(0,100)){try{const t=await tickets.get(key,{type:"json",consistency:"strong"});if(!t)continue;await reconcileTicket(clients,audit,t);result.ok++}catch{result.failed++}}return result;
 }
+
+ // A page is supplied by an adapter; checkpoint advances only after all records succeed.
+export async function reconcilePage({tickets,clients,audit,checkpoint,listPage}){
+ const key="reconcile/checkpoint-v1",prev=await checkpoint.getWithMetadata(key,{type:"json",consistency:"strong"});
+ const cursor=prev?.data?.cursor??null,page=await listPage(cursor);
+ if(!Array.isArray(page.keys)||page.keys.length>100||!(page.next===null||typeof page.next==="string")||(page.next!==null&&page.next===cursor))throw Error("Invalid reconciliation page");
+ const result=await reconcileBatch(tickets,clients,audit,page.keys);
+ if(result.failed)return {...result,advanced:false};
+ const w=await checkpoint.set(key,JSON.stringify({cursor:page.next}),prev?{onlyIfMatch:prev.etag}:{onlyIfNew:true});
+ if(typeof w?.modified!=="boolean")throw Error("Checkpoint storage unavailable");
+ return {...result,advanced:w.modified};
+}
