@@ -109,3 +109,29 @@ export async function confirmReplacement(store,me,code,k){
  const step=verifyCode(unseal(a.pendingReplacement.secret,k),code,null);if(step===null)return fail("Invalid new authenticator code.");
  a.mfa={secret:a.pendingReplacement.secret,last:step};delete a.pendingReplacement;delete a.pendingMfa;a.version++;return {ok:true}});
 }
+
+ // Two independent administrators, neither the target; fresh TOTP at each approval.
+export async function approveRecovery(store,me,b,k){
+ const a=(await read(store)).accounts[me?.id];
+ if(!a?.active||a.role!=="admin"||a.mustChange||!a.mfa||a.version!==me.version||!validPassword(b.password)||!/^[a-f0-9]{128}$/.test(a.hash))return fail("Administrator authentication required.");
+ if(!timingSafeEqual(await scrypt(b.password,a.salt,64),Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary),now=Date.now();
+ return change(store,s=>{
+ const ready=x=>x?.active&&x.role==="admin"&&!x.mustChange&&!!x.mfa;
+ const caller=s.accounts[me.id],target=Object.hasOwn(s.accounts,b.id)?s.accounts[b.id]:null;
+ if(!ready(caller)||caller.version!==me.version||!target?.active||!target.mfa||target.id===caller.id)return fail("Recovery not permitted.");
+ const step=verifyCode(unseal(caller.mfa.secret,k),b.code,caller.mfa.last,now);if(step===null)return fail("Fresh authenticator required.");
+ const pending=target.recoveryApproval;
+ if(!pending||pending.expires<=now||pending.targetVersion!==target.version){
+ const reason=typeof b.reason==="string"?b.reason.trim().slice(0,500):"";
+ if(!reason)return fail("Verified identity and recovery reason required.");
+ caller.mfa.last=step;target.recoveryApproval={by:caller.id,version:caller.version,targetVersion:target.version,expires:now+900000,reason};
+ return {ok:true,pending:true};
+ }
+ const first=s.accounts[pending.by];if(!ready(first)||first.version!==pending.version||first.id===caller.id||first.id===target.id)return fail("Independent second administrator required.");
+ caller.mfa.last=step;Object.assign(target,credentials,{mustChange:true,temporaryExpires:now+900000,version:target.version+1});
+ delete target.mfa;delete target.pendingMfa;delete target.pendingReplacement;delete target.recoveryApproval;
+ target.lastRecovery={at:new Date(now).toISOString(),approvers:[first.id,caller.id],reason:pending.reason};
+ return {ok:true,pending:false,account:view(target),temporary};
+ });
+}
