@@ -51,3 +51,16 @@ test("encrypted synthetic backup restores to empty rehearsal store and rejects t
  const target=new Store();assert.equal((await restoreRehearsal(snapshot,key,target)).verified,2);
  await assert.rejects(()=>restoreRehearsal(snapshot,key,target));
 });
+
+test("sandbox boundary rejects production and alternate hosts",async()=>{
+ const {sandboxRequest,legacyStaffAllowed}=await import("../netlify/lib/sandbox-boundary.mjs");
+ const req=new Request("https://payment-testing--cassidyprimeit-sandbox.netlify.app/api/staff/me");
+ assert.equal(sandboxRequest(req,"branch-deploy"),true);
+ for(const context of ["production","deploy-preview",undefined])assert.equal(sandboxRequest(req,context),false);
+ for(const host of ["cassidyprimeit.co.za","cassidyprimeit.netlify.app","cassidyprimeit-sandbox.netlify.app","payment-testing--cassidyprimeit.netlify.app"])assert.equal(sandboxRequest(new Request("https://"+host+"/api/staff/me"),"branch-deploy"),false);
+ assert.equal(legacyStaffAllowed(null),false);
+ for(const role of ["manager","engineer","commercial"])assert.equal(legacyStaffAllowed({role,mfaEnabled:true}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:false}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:true}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:false}),true);
+});

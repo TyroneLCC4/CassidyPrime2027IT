@@ -20,7 +20,8 @@ export function estimatedMicros(model,payload){
 }
 export function storeFor(req){
  const host=new URL(req.url).hostname;
- return getStore({name:process.env.CONTEXT==="production"||host==="cassidyprimeit.co.za"||host==="www.cassidyprimeit.co.za"||host==="cassidyprimeit.netlify.app"?"ai-access-production-v1":"ai-access-preview-v1",consistency:"strong"});
+ if(host!=="payment-testing--cassidyprimeit-sandbox.netlify.app"||process.env.CONTEXT!=="branch-deploy")throw Error("Sandbox store boundary");
+ return getStore({name:"ai-access-preview-v1",consistency:"strong"});
 }
 const day=now=>now.toISOString().slice(0,10),month=now=>day(now).slice(0,7);
 const digestIP=(req,now)=>{const value="cpit-ai:"+day(now)+":"+(req.headers.get("x-nf-client-connection-ip")||"unknown");return process.env.SESSION_SECRET?createHmac("sha256",process.env.SESSION_SECRET).update(value).digest("hex"):hash(value)};

@@ -13,7 +13,7 @@ function show(...nodes){
  open("Overview",()=>overview(me));
  if(ops){open("Support tickets",async()=>{show();await tickets(me)});open("Service jobs",async()=>{show();await jobs(me)});open("Availability & dispatch",()=>dispatch(me))}
  if(commercial)open("Commercial & finance",finance);
- if(me.role==="admin"){open("Staff accounts",accounts);nav.append(h("a",{href:"/admin.html"},"Legacy workbench · separate sign-in"),h("a",{href:"/commercial-admin.html"},"Legacy commercial tools · separate sign-in"))}
+ if(me.role==="admin"){open("Staff accounts",accounts);nav.append(h("a",{href:"/admin.html"},"Legacy workbench · MFA session required"),h("a",{href:"/commercial-admin.html"},"Legacy commercial tools · MFA session required"))}
  open("Recovery codes",()=>{const p=field("Current password","password"),c=field("Fresh authenticator code");show(h("h2",{},"Recovery codes"),h("p",{},"Generating new codes invalidates all previous codes. Store them offline. Each code can be used once with your password."),p.node,c.node,button("Generate recovery codes",async()=>{const r=await call("mfa/recovery",{password:p.input.value,code:c.input.value});show(h("h2",{},"Save these recovery codes now"),h("p",{},"These codes will not be displayed again."),...r.codes.map(x=>h("p",{},x)),button("Done",()=>overview(me))) }))});
  open("Sign out",async()=>{await call("logout",{});session=null;await boot()});
  }
@@ -39,7 +39,7 @@ async function overview(me){
 
 async function boot(){
  let me;try{me=(await call("me")).account}catch{}
- if(!me){session=null;const e=field("Email","email"),p=field("Password","password"),code=field("Authenticator or recovery code (if enrolled)");code.input.required=false;show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value,code:code.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,code.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
+ if(!me){session=null;const e=field("Email","email"),p=field("Password","password"),code=field("Authenticator or recovery code (if enrolled)");code.input.required=false;show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value,code:code.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,code.node,h("button",{class:"btn"},"Sign in")));return}
  if(me.mustChange){session=null;const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
  if(!me.mfaEnabled){session=null;show(h("h2",{},"Set up authenticator MFA"),h("p",{},"Add a time-based account in your authenticator app. Keep the setup key private."),button("Generate setup key",async()=>{const r=await call("mfa/enroll",{}),code=field("Six-digit authenticator code");show(h("h2",{},"Authenticator setup"),h("p",{},"Manual setup key: "+r.secret),h("p",{},"Use time-based codes, six digits, 30 seconds."),code.node,button("Confirm enrollment",async()=>{await call("mfa/confirm",{code:code.input.value});await boot()}))}),button("Sign out",async()=>{await call("logout",{});await boot()}));return}
  session=me;await overview(me);
