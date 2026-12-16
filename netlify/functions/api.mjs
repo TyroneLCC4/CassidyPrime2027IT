@@ -6,7 +6,7 @@ import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
 import { getStore } from "@netlify/blobs";
-import { ticketCreate, ticketCommit, flushTicketAudit } from "../lib/ticket-integrity.mjs";
+import { ticketCreate, ticketCommit, flushTicketAudit, reconcileTicket } from "../lib/ticket-integrity.mjs";
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 export const config = { path: "/api/*" };
 
@@ -119,6 +119,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
         if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b,me):await staff.update(store,b,me);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
+      if(r==="staff/ticket-reconcile"&&m==="POST"&&me.role==="admin"){const b=await body(),t=await getTicket(b.id);if(!t)return J({error:"Ticket not found."},404);await reconcileTicket(C(),A(),t);return J({ok:true});}
       if(r==="staff/tickets"&&["admin","manager","engineer"].includes(me.role)){
         const ts=open("tickets");
         const view=t=>({id:t.id,title:t.title,description:t.description,status:t.status,priority:t.priority,company:t.company,assignee:t.assignee,staffId:t.staffId,timeline:t.timeline,hours:t.hours});
@@ -292,12 +293,8 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       const id = `CPT-${yr}-${createHmac("sha256",secret()).update(d.email+"\\0"+requestId).digest("hex").slice(0,20).toUpperCase()}`;
       const t = { ...d, id, status: "new", created: iso, updated: iso, slaDue: new Date(now.getTime() + SLA[d.priority] * 60e3).toISOString(), assignee: "", hours: 0, reopenCount: 0, timeline: [{ at: iso, by: "System", public: true, text: "Ticket logged and queued for triage." }] };
       const created=await ticketCreate(T(),t,d,requestId);if(!created.ok)return J({error:created.error},409);
-      if(created.replay)return J({id:created.ticket.id,slaDue:created.ticket.slaDue},200);
-      const c = (await C().get(d.email, { type: "json" })) || { email: d.email, firstSeen: iso, tickets: [] };
-      Object.assign(c, { name: d.name, phone: d.phone || c.phone || "", company: d.company || c.company || "", location: d.location || c.location || "", tickets: [...c.tickets, t.id] });
-      await C().setJSON(d.email, c);
-      await flushTicketAudit(A(),created.ticket);
-      return J({ id: t.id, slaDue: t.slaDue }, 201);
+      await reconcileTicket(C(),A(),created.ticket);
+      return J({id:created.ticket.id,slaDue:created.ticket.slaDue},created.replay?200:201);
     }
     if (r === "track" && m === "POST") {
       if (await limited(req, "track", 40, 3600e3)) return J({ error: "Too many lookups. Try again later." }, 429);

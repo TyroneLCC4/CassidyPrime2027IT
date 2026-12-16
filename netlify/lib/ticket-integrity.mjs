@@ -8,3 +8,15 @@ export async function ticketCreate(store,t,payload,requestId){
 }
 export async function ticketCommit(store,t,etag,e){event(t,e);const w=await store.set(t.id,JSON.stringify(t),{onlyIfMatch:etag});if(typeof w?.modified!=="boolean")throw Error("Atomic storage unavailable");return w.modified}
 export async function flushTicketAudit(store,t){for(const e of t.auditOutbox||[]){const w=await store.set("ticket-"+e.id,JSON.stringify(e),{onlyIfNew:true});if(typeof w?.modified!=="boolean")throw Error("Audit storage unavailable");}}
+
+export async function reconcileTicket(clients,audit,t){
+ for(let i=0;i<8;i++){
+ const prev=await clients.getWithMetadata(t.email,{type:"json",consistency:"strong"}),c=prev?.data||{email:t.email,firstSeen:t.created,tickets:[]};
+ if(!c.tickets.includes(t.id)){
+ c.tickets=[...c.tickets,t.id];
+ if(!c.lastTicketAt||c.lastTicketAt<=t.created){Object.assign(c,{name:t.name,phone:t.phone||c.phone||"",company:t.company||c.company||"",location:t.location||c.location||"",lastTicketAt:t.created});}
+ const w=await clients.set(t.email,JSON.stringify(c),prev?{onlyIfMatch:prev.etag}:{onlyIfNew:true});if(w?.modified===false)continue;if(w?.modified!==true)throw Error("Atomic CRM unavailable");
+ }
+ await flushTicketAudit(audit,t);return;
+ }throw Error("CRM reconciliation busy");
+}

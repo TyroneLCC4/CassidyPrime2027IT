@@ -15,13 +15,14 @@ function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2
 t1.onclick=()=>tab(1);t2.onclick=()=>tab(2);
 
 function logForm(){
+  const requestId=crypto.randomUUID();
   const f={};const mk=(k,l,t="text",req=true)=>field(l,f[k]=h("input",{type:t,required:req,maxlength:140}));
   f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard (8h)","P1|Critical outage (30 min)","P2|High (2h)","P4|Low (24h)"].map(x=>x.split("|")[1])));
   const pr={"Standard (8h)":"P3","Critical outage (30 min)":"P1","High (2h)":"P2","Low (24h)":"P4"};
   f.description=h("textarea",{rows:5,required:true,maxlength:3000});const out=h("div"),hp=h("input",{class:"hp",name:"website",tabindex:-1,autocomplete:"off","aria-hidden":true});
   const btn=h("button",{class:"btn"},"Submit ticket");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();btn.disabled=true;out.replaceChildren();
-    try{const d=await api("tickets","POST",{name:f.name.value,email:f.email.value,phone:f.phone.value,company:f.company.value,location:f.location.value,category:f.category.value,priority:pr[f.priority.value],title:f.title.value,description:f.description.value,website:hp.value});
+    try{const d=await api("tickets","POST",{requestId,name:f.name.value,email:f.email.value,phone:f.phone.value,company:f.company.value,location:f.location.value,category:f.category.value,priority:pr[f.priority.value],title:f.title.value,description:f.description.value,website:hp.value});
       try{sessionStorage.removeItem("cpt.aiTriageDraft")}catch{}aiDraft=null;
       v.replaceChildren(h("div",{class:"card"},h("h2",{},"Ticket logged: "+d.id),h("p",{},"Keep this number. You will need it with your email to track progress. Response target: "+fmt(d.slaDue)+"."),h("button",{class:"btn",onclick(){tab(2,{id:d.id,email:f.email.value})}},"Track this ticket")));
     }catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},
