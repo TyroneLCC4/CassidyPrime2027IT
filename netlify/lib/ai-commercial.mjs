@@ -74,7 +74,7 @@ export async function recordCost(store,b){
 }
 export async function clientView(store,a){
  if(!a?.company)return null;const s=await read(store);
- return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({reference,memberId,quotedBy,confirmedBy,cancelledBy,job,...o})=>({...o,job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
+ return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({job,...o})=>({...Object.fromEntries(["id","kind","serviceType","summary","state","credits","requestedCredits","amountCents","currency","estimate","preferredAt","scope","fulfilment","period","created"].filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]])),job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
 }
 export async function adminView(store,now=new Date()){
  const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
@@ -174,7 +174,7 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  const history=j?[...(j.history||[]),{staffId:j.staffId,engineer:j.engineer,start:j.start,end:j.end,reason:clean(b.reason,300),by:me.id,at:now.toISOString()}]:[];if(history.length>100)return fail("Reschedule limit reached.");
  o.job={history,staffId:engineer.id,engineer:engineer.name,travel,start:new Date(start).toISOString(),end:new Date(end).toISOString(),state:"scheduled",sandbox:o.state==="sandbox_paid",entries:[],assignedBy:me.id};return {ok:true};
  }
- if(!j||!j.staffId||me.role==="engineer"&&j.staffId!==me.id)return fail("Job unavailable.");
+ if(!["admin","manager","engineer"].includes(me.role)||!j||!j.staffId||me.role==="engineer"&&j.staffId!==me.id)return fail("Job unavailable.");
  if(b.step==="accept"&&j.state==="scheduled"&&me.id===j.staffId){j.acceptedAt=now.toISOString();return {ok:true};}
  if(b.step==="start"&&j.state==="scheduled"&&j.acceptedAt){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100&&clean(b.note,300)){j.entries.push({minutes:b.minutes,note:clean(b.note,300),at:now.toISOString(),by:me.id});return {ok:true};}

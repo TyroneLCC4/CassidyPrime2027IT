@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as commercial from "../netlify/lib/ai-commercial.mjs";
+import * as staff from "../netlify/lib/staff.mjs";
+import {estimateSupport} from "../netlify/lib/pricing.mjs";
+class Store {
+ constructor(data){this.data=new Map(data?[["commercial/registry-v1",{data,etag:"1"}]]:[]);this.seq=1}
+ async get(k){return structuredClone(this.data.get(k)?.data??null)}
+ async getWithMetadata(k){return structuredClone(this.data.get(k)??null)}
+ async set(k,v,opt){const old=this.data.get(k);if(opt.onlyIfNew&&old||opt.onlyIfMatch&&old?.etag!==opt.onlyIfMatch)return {modified:false};this.data.set(k,{data:JSON.parse(v),etag:String(++this.seq)});return {modified:true}}
+}
+const cid="a".repeat(24),oid="b".repeat(24),other="c".repeat(24);
+const fixture=()=>new Store({companies:{[cid]:{id:cid,name:"Test"},[other]:{id:other,name:"Other"}},members:{},costs:{},orders:{[oid]:{id:oid,kind:"service",companyId:cid,state:"sandbox_paid",amountCents:85000,sandboxReference:"secret",requestedBy:"internal",varianceReason:"internal",job:{staffId:"engineer",state:"completed",entries:[{minutes:30,note:"private"}]}}}});
+test("customer projection excludes internal fields and other company orders",async()=>{const st=fixture();const d=await commercial.clientView(st,{company:{id:cid},member:{role:"billing"}});assert.equal(d.orders.length,1);assert.equal(d.orders[0].sandboxReference,undefined);assert.equal(d.orders[0].requestedBy,undefined);assert.equal(d.orders[0].varianceReason,undefined);assert.equal(d.orders[0].job.entries,undefined);assert.equal((await commercial.clientView(st,{company:{id:other},member:{role:"billing"}})).orders.length,0)});
+test("report ownership and duplicate prevention",async()=>{const st=fixture(),b={id:oid,step:"report",summary:"Test",outcome:"resolved"};assert.equal((await commercial.staffJobAction(st,{id:"other",role:"engineer"},b)).ok,false);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"commercial"},b)).ok,false);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"engineer"},b)).ok,true);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"engineer"},b)).ok,false)});
+test("sandbox payment replay is idempotent; wrong amount rejected",async()=>{const st=fixture();assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:85000,reference:"secret"})).ok,true);assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:84999,reference:"secret"})).ok,false);assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:85000,reference:"different"})).ok,false)});
+test("cost permission and duplicate labour",async()=>{const st=fixture(),b={id:oid,kind:"labour",amountCents:25000,note:"Test",reference:"TEST-1"};assert.equal((await commercial.recordSandboxCost(st,{role:"engineer"},b)).ok,false);const r=await commercial.recordSandboxCost(st,{role:"commercial",id:"finance"},b);assert.equal(r.entry.amountCents,12500);assert.equal((await commercial.recordSandboxCost(st,{role:"commercial"}, {...b,reference:"TEST-2"})).ok,false)});
+test("pricing minimums and increments",()=>{assert.equal(estimateSupport("remote",15).amountCents,32500);assert.equal(estimateSupport("onsite",60).amountCents,85000);assert.equal(estimateSupport("remote",45).amountCents,48750)});
+test("atomic throttle under concurrent requests",async()=>{const st=new Store();const r=await Promise.all(Array.from({length:8},()=>staff.throttle(st,"test",5,1000)));assert.equal(r.filter(Boolean).length,5)});
+test("temporary password replacement revokes session",async()=>{const st=new Store(),r=await staff.create(st,{name:"Test",email:"test@example.invalid",role:"engineer"});assert.equal(r.ok,true);const l=await staff.login(st,{email:"test@example.invalid",password:r.temporary});assert.equal(l.ok,true);const req=new Request("https://example.invalid",{headers:{cookie:"cpt_staff="+l.token}});const me=await staff.session(st,req);assert.equal(me.mustChange,true);assert.equal((await staff.replacePassword(st,me,"synthetic-password-123")).ok,true);assert.equal(await staff.session(st,req),null)});

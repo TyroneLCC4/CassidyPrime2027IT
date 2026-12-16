@@ -37,7 +37,7 @@ export async function login(store,b){
  const e=email(b.email),a=Object.values((await read(store)).accounts).find(x=>x.email===e);
  if(typeof b.password!=="string"||b.password.length>128)return fail("Invalid credentials.");
  const candidate=await scrypt(b.password,a?.salt||"00000000000000000000000000000000",64);
- if(!a||!a.active||(a.mustChange&&a.temporaryExpires&&a.temporaryExpires<=Date.now())||!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ if(!a||!a.active||(a.mustChange&&(!Number.isFinite(a.temporaryExpires)||a.temporaryExpires<=Date.now()))||!(/^[a-f0-9]{128}$/.test(a.hash))||!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
  const token=randomBytes(32).toString("hex"),k=digest(token),now=Date.now();
  return change(store,s=>{const current=s.accounts[a.id];if(!current?.active||current.version!==a.version)return fail("Invalid credentials.");
  for(const [id,v] of Object.entries(s.sessions))if(v.exp<=now||s.accounts[v.id]?.version!==v.version)delete s.sessions[id];

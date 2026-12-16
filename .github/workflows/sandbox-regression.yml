@@ -1,0 +1,19 @@
+name: Sandbox regression
+on:
+  push:
+    branches: [payment-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/sandbox-regression.test.mjs
+      - run: |
+          for file in netlify/lib/*.mjs netlify/functions/*.mjs; do node --check "$file" || exit 1; done
+          for file in public/*.js; do node --input-type=module --check < "$file" || exit 1; done
