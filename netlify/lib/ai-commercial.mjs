@@ -130,7 +130,6 @@ export async function manageJob(store,b,now=new Date()){
  const j=o.job;if(!j)return fail("Assign the job first.");if(j.staffId)return fail("Use the staff workspace for staff-linked jobs.");
  if(b.step==="start"&&j.state==="scheduled"){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100){const note=clean(b.note,300);if(!note)return fail("Enter a work note.");j.entries.push({minutes:b.minutes,note,at:now.toISOString(),by:clean(b.actor,150)});return {ok:true};}
- if(b.step==="report"&&j.state==="completed"&&!j.report&&clean(b.summary,2000)&&["resolved","follow-up required"].includes(b.outcome)){j.report={summary:clean(b.summary,2000),outcome:b.outcome,minutes:j.entries.reduce((n,x)=>n+x.minutes,0),issuedAt:now.toISOString(),by:me.id};return {ok:true};}
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
  return fail("Invalid job transition or time entry.");});
 }
@@ -176,6 +175,15 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  if(b.step==="start"&&j.state==="scheduled"&&j.acceptedAt){j.state="in progress";j.startedAt=now.toISOString();return {ok:true};}
  if(b.step==="time"&&j.state==="in progress"&&integer(b.minutes,1,480)&&j.entries.length<100&&clean(b.note,300)){j.entries.push({minutes:b.minutes,note:clean(b.note,300),at:now.toISOString(),by:me.id});return {ok:true};}
  if(b.step==="complete"&&j.state==="in progress"&&j.entries.length){j.state="completed";j.completedAt=now.toISOString();return {ok:true};}
+ if(b.step==="report"){
+ if(j.state!=="completed")return fail("Only completed jobs can have service reports.");
+ if(j.report)return fail("A service report has already been issued.");
+ const summary=clean(b.summary,2000);
+ if(!summary)return fail("Enter a customer-visible service summary.");
+ if(!["resolved","follow-up required"].includes(b.outcome))return fail("Select a valid service outcome.");
+ if(!Array.isArray(j.entries)||!j.entries.length||j.entries.some(x=>!Number.isInteger(x.minutes)||x.minutes<1))return fail("Valid recorded work time is required.");
+ j.report={summary,outcome:b.outcome,minutes:j.entries.reduce((n,x)=>n+x.minutes,0),issuedAt:now.toISOString(),by:me.id};return {ok:true};
+ }
  return fail("Invalid job transition.");
  });
 }
