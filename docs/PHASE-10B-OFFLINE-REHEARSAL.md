@@ -1,0 +1,2 @@
+# Offline final administrator recovery rehearsal
+Executable synthetic-only CLI consumes sandbox-labelled encrypted snapshot and writes a new encrypted output. CAS, expected account version, sole ready administrator, distinct declared approvers and credential/session invalidation tested. Declared identities are not signatures; environment string is not an authorization boundary. Never import output into production. No remote execution utility or production recovery authorization. Existing API and scheduler locks unchanged.

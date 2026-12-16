@@ -135,3 +135,13 @@ export async function approveRecovery(store,me,b,k){
  return {ok:true,pending:false,account:view(target),temporary};
  });
 }
+
+ // Offline incident rehearsal primitive. Never exposed through HTTP.
+export async function rehearseFinalAdminRecovery(store,b){
+ if(b?.environment!=="synthetic-rehearsal"||typeof b.incident!=="string"||!b.incident.trim()||!Array.isArray(b.approvers)||new Set(b.approvers).size!==2)return fail("Restricted rehearsal authorization required.");
+ const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
+ return change(store,s=>{const ready=Object.values(s.accounts).filter(a=>a.active&&a.role==="admin"&&!a.mustChange&&a.mfa);
+ if(ready.length!==1||ready[0].id!==b.id||ready[0].version!==b.expectedVersion)return fail("Final administrator state changed.");
+ const a=ready[0];Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+900000,version:a.version+1});delete a.mfa;delete a.pendingMfa;delete a.pendingReplacement;delete a.recoveryApproval;
+ s.sessions={};a.lastRecovery={at:new Date().toISOString(),incident:b.incident,approvers:b.approvers,mode:"offline-rehearsal"};return {ok:true,account:view(a),temporary};});
+}
