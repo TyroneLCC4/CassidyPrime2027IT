@@ -6,6 +6,7 @@ import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
 import { getStore } from "@netlify/blobs";
+import { ticketCreate, ticketCommit, flushTicketAudit } from "../lib/ticket-integrity.mjs";
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 export const config = { path: "/api/*" };
 
@@ -109,6 +110,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       if(r==="staff/password"&&m==="POST"){if(!me)return J({error:"Not signed in."},401);const b=await body(),result=await staff.replacePassword(store,me,b.password);return J(result,result.ok?200:400,result.ok?{"set-cookie":staff.cookie()}:{});}
       if(r==="staff/mfa/enroll"&&m==="POST"){if(!me||me.mustChange)return J({error:"Sign in first."},403);const result=await staff.beginMfa(store,me,secret());return J(result,result.ok?200:400)}
       if(r==="staff/mfa/confirm"&&m==="POST"){if(!me||me.mustChange)return J({error:"Sign in first."},403);if(!await staff.throttle(store,"mfa-"+me.id,5))return J({error:"Too many attempts."},429);const b=await body(),result=await staff.confirmMfa(store,me,b.code,secret());if(result.ok)await audit(me.id,"staff.mfa.enrolled",me.id);return J(result,result.ok?200:400,result.ok?{"set-cookie":staff.cookie()}:{});}
+      if(["staff/mfa/replace/begin","staff/mfa/replace/confirm"].includes(r)&&m==="POST"){if(!me||me.mustChange||!me.mfaEnabled)return J({error:"MFA staff session required."},403);if(!await staff.throttle(store,"replace-"+me.id,5))return J({error:"Too many attempts."},429);const b=await body(),confirm=r.endsWith("/confirm"),result=confirm?await staff.confirmReplacement(store,me,b.code,secret()):await staff.beginReplacement(store,me,b,secret());if(result.ok&&confirm)await audit(me.id,"staff.mfa.replaced",me.id);return J(result,result.ok?200:400,result.ok&&confirm?{"set-cookie":staff.cookie()}:{});}
       if(r==="staff/mfa/recovery"&&m==="POST"){if(!me||me.mustChange||!me.mfaEnabled)return J({error:"MFA staff session required."},403);if(!await staff.throttle(store,"recovery-"+me.id,5))return J({error:"Too many attempts."},429);const result=await staff.recoveryCodes(store,me,await body(),secret());if(result.ok)await audit(me.id,"staff.mfa.recovery.generated",me.id);return J(result,result.ok?200:400);}
       if(r==="staff/accounts"){
         const legacy=adminOf(req),allowed=String(process.env.ADMIN_EMAIL||"").toLowerCase().split(",").map(x=>x.trim()).includes(String(legacy?.email||"").toLowerCase());
@@ -130,7 +132,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
           if(b.action==="assign"){t.staffId=engineer.id;t.assignee=engineer.name;t.timeline.push({at:now,by:me.id,public:true,text:"Assigned to "+engineer.name});}
           else if(b.action==="update"){if(!["in_progress","resolved"].includes(b.status)||!["new","reopened","in_progress"].includes(t.status)||!clip(b.note,2000))return J({error:"Invalid ticket update."},400);t.status=b.status;if(b.status==="resolved")t.resolvedAt=now;t.timeline.push({at:now,by:me.id,public:false,text:clip(b.note,2000)});t.timeline.push({at:now,by:me.id,public:true,text:"Status changed to "+b.status.replace("_"," ")});}
           else return J({error:"Unknown action."},400);
-          t.updated=now;const w=await ts.set(b.id,JSON.stringify(t),{onlyIfMatch:prev.etag});if(w?.modified===true){await audit(me.id,"staff.ticket."+b.action,t.id);return J(view(t));}if(w?.modified!==false)throw Error("Atomic ticket storage unavailable");}
+          t.updated=now;if(await ticketCommit(ts,t,prev.etag,{who:me.id,action:"staff.ticket."+b.action})){await flushTicketAudit(A(),t);return J(view(t));}}
           return J({error:"Ticket changed; retry."},409);
         }
       }
@@ -286,13 +288,15 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       const d = { name: clip(b.name, 100), email: clip(b.email, 120).toLowerCase(), phone: clip(b.phone, 30), company: clip(b.company, 100), location: clip(b.location, 60), category: clip(b.category, 60), priority: SLA[b.priority] ? b.priority : "P3", title: clip(b.title, 140), description: clip(b.description, 3000) };
       if (!d.name || !/^\S+@\S+\.\S+$/.test(d.email) || !d.title || !d.description) return J({ error: "Please complete name, a valid email, a title and a description." }, 400);
       const now = new Date(), iso = now.toISOString(), yr = now.getFullYear();
-      const id = `CPT-${yr}-${randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`;
+      const requestId=clip(b.requestId,64);if(!/^[a-f0-9-]{36}$/i.test(requestId))return J({error:"Valid request ID required."},400);
+      const id = `CPT-${yr}-${createHmac("sha256",secret()).update(d.email+"\\0"+requestId).digest("hex").slice(0,20).toUpperCase()}`;
       const t = { ...d, id, status: "new", created: iso, updated: iso, slaDue: new Date(now.getTime() + SLA[d.priority] * 60e3).toISOString(), assignee: "", hours: 0, reopenCount: 0, timeline: [{ at: iso, by: "System", public: true, text: "Ticket logged and queued for triage." }] };
-      await T().setJSON(t.id, t);
+      const created=await ticketCreate(T(),t,d,requestId);if(!created.ok)return J({error:created.error},409);
+      if(created.replay)return J({id:created.ticket.id,slaDue:created.ticket.slaDue},200);
       const c = (await C().get(d.email, { type: "json" })) || { email: d.email, firstSeen: iso, tickets: [] };
       Object.assign(c, { name: d.name, phone: d.phone || c.phone || "", company: d.company || c.company || "", location: d.location || c.location || "", tickets: [...c.tickets, t.id] });
       await C().setJSON(d.email, c);
-      await audit(d.email, "ticket.created", t.id, `${d.priority} ${d.category}`);
+      await flushTicketAudit(A(),created.ticket);
       return J({ id: t.id, slaDue: t.slaDue }, 201);
     }
     if (r === "track" && m === "POST") {
@@ -303,7 +307,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
     }
     if (r === "respond" && m === "POST") {
       if (await limited(req, "respond", 20, 3600e3)) return J({ error: "Too many requests." }, 429);
-      const b = await body(), t = await getTicket(b.id);
+      const b=await body(),prev=await T().getWithMetadata(clip(b.id,30).toUpperCase(),{type:"json",consistency:"strong"}),t=prev?.data;
       if (!t || t.email !== clip(b.email, 120).toLowerCase()) return J({ error: "Ticket not found." }, 404);
       if (t.status !== "resolved") return J({ error: "This ticket is not awaiting your confirmation." }, 409);
       const now = new Date().toISOString();
@@ -311,14 +315,14 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
         const why = clip(b.reason, 1000); if (!why) return J({ error: "Please tell us what is still wrong." }, 400);
         Object.assign(t, { status: "reopened", reopenCount: (t.reopenCount || 0) + 1, updated: now, resolvedAt: null, slaDue: new Date(Date.now() + SLA.P2 * 60e3).toISOString() });
         t.timeline.push({ at: now, by: t.name, public: true, text: "Client reopened the ticket: " + why }, { at: now, by: "System", public: true, text: "Re-dispatched to the L3 queue (2h target)." });
-        await audit(t.email, "ticket.reopened", t.id, why);
+
       } else if (b.action === "confirm") {
         const rating = Math.round(Number(b.rating)); if (!(rating >= 1 && rating <= 5)) return J({ error: "Please choose a rating from 1 to 5." }, 400);
         t.csat = { rating, comment: clip(b.comment, 1000), at: now }; t.status = "closed"; t.updated = now;
         t.timeline.push({ at: now, by: t.name, public: true, text: `Resolution confirmed with a ${rating}/5 satisfaction rating.` });
-        await audit(t.email, "ticket.csat", t.id, `${rating}/5`);
+
       } else return J({ error: "Unknown action." }, 400);
-      await T().setJSON(t.id, t); return J(pub(t));
+      if(!await ticketCommit(T(),t,prev.etag,{who:t.email,action:b.action==="reopen"?"ticket.reopened":"ticket.csat"}))return J({error:"Ticket changed; reload before retrying."},409);await flushTicketAudit(A(),t);return J(pub(t));
     }
 
     // ---------- ADMIN AUTH ----------
