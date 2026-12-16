@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as commercial from "../netlify/lib/ai-commercial.mjs";
+import * as staff from "../netlify/lib/staff.mjs";
+import {estimateSupport} from "../netlify/lib/pricing.mjs";
+class Store {
+ constructor(data){this.data=new Map(data?[["commercial/registry-v1",{data,etag:"1"}]]:[]);this.seq=1}
+ async get(k){return structuredClone(this.data.get(k)?.data??null)}
+ async getWithMetadata(k){return structuredClone(this.data.get(k)??null)}
+ async set(k,v,opt){const old=this.data.get(k);if(opt.onlyIfNew&&old||opt.onlyIfMatch&&old?.etag!==opt.onlyIfMatch)return {modified:false};this.data.set(k,{data:JSON.parse(v),etag:String(++this.seq)});return {modified:true}}
+}
+const cid="a".repeat(24),oid="b".repeat(24),other="c".repeat(24);
+const fixture=()=>new Store({companies:{[cid]:{id:cid,name:"Test"},[other]:{id:other,name:"Other"}},members:{},costs:{},orders:{[oid]:{id:oid,kind:"service",companyId:cid,state:"sandbox_paid",amountCents:85000,sandboxReference:"secret",requestedBy:"internal",varianceReason:"internal",job:{staffId:"engineer",state:"completed",entries:[{minutes:30,note:"private"}]}}}});
+test("customer projection excludes internal fields and other company orders",async()=>{const st=fixture();const d=await commercial.clientView(st,{company:{id:cid},member:{role:"billing"}});assert.equal(d.orders.length,1);assert.equal(d.orders[0].sandboxReference,undefined);assert.equal(d.orders[0].requestedBy,undefined);assert.equal(d.orders[0].varianceReason,undefined);assert.equal(d.orders[0].job.entries,undefined);assert.equal((await commercial.clientView(st,{company:{id:other},member:{role:"billing"}})).orders.length,0)});
+test("report ownership and duplicate prevention",async()=>{const st=fixture(),b={id:oid,step:"report",summary:"Test",outcome:"resolved"};assert.equal((await commercial.staffJobAction(st,{id:"other",role:"engineer"},b)).ok,false);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"commercial"},b)).ok,false);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"engineer"},b)).ok,true);assert.equal((await commercial.staffJobAction(st,{id:"engineer",role:"engineer"},b)).ok,false)});
+test("sandbox payment replay is idempotent; wrong amount rejected",async()=>{const st=fixture();assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:85000,reference:"secret"})).ok,true);assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:84999,reference:"secret"})).ok,false);assert.equal((await commercial.completeSandbox(st,{id:oid,amountCents:85000,reference:"different"})).ok,false)});
+test("cost permission and duplicate labour",async()=>{const st=fixture(),b={id:oid,kind:"labour",amountCents:25000,note:"Test",reference:"TEST-1"};assert.equal((await commercial.recordSandboxCost(st,{role:"engineer"},b)).ok,false);const r=await commercial.recordSandboxCost(st,{role:"commercial",id:"finance"},b);assert.equal(r.entry.amountCents,12500);assert.equal((await commercial.recordSandboxCost(st,{role:"commercial"}, {...b,reference:"TEST-2"})).ok,false)});
+test("pricing minimums and increments",()=>{assert.equal(estimateSupport("remote",15).amountCents,32500);assert.equal(estimateSupport("onsite",60).amountCents,85000);assert.equal(estimateSupport("remote",45).amountCents,48750)});
+test("atomic throttle under concurrent requests",async()=>{const st=new Store();const r=await Promise.all(Array.from({length:8},()=>staff.throttle(st,"test",5,1000)));assert.equal(r.filter(Boolean).length,5)});
+test("temporary password replacement revokes session",async()=>{const st=new Store(),r=await staff.create(st,{name:"Test",email:"test@example.invalid",role:"engineer"});assert.equal(r.ok,true);const l=await staff.login(st,{email:"test@example.invalid",password:r.temporary});assert.equal(l.ok,true);const req=new Request("https://example.invalid",{headers:{cookie:"cpt_staff="+l.token}});const me=await staff.session(st,req);assert.equal(me.mustChange,true);assert.equal((await staff.replacePassword(st,me,"synthetic-password-123")).ok,true);assert.equal(await staff.session(st,req),null)});
+
+test("TOTP RFC test vector truncated to six digits",()=>{assert.equal(staff.totp(Buffer.from("12345678901234567890"),1),"287082")});
+
+test("recovery codes require password and fresh TOTP and are single use",async()=>{
+ const st=new Store(),key="synthetic-encryption-key",p="synthetic-password-123",r=await staff.create(st,{name:"Recovery",email:"recovery@example.invalid",role:"admin"});
+ const req=l=>new Request("https://example.invalid",{headers:{cookie:"cpt_staff="+l.token}});
+ let l=await staff.login(st,{email:"recovery@example.invalid",password:r.temporary},key);
+ await staff.replacePassword(st,await staff.session(st,req(l)),p);
+ l=await staff.login(st,{email:"recovery@example.invalid",password:p},key);
+ const me=await staff.session(st,req(l)),en=await staff.beginMfa(st,me,key);
+ const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let bits=0,v=0,bytes=[];for(const c of en.secret){v=(v<<5)|alphabet.indexOf(c);bits+=5;if(bits>=8)bytes.push((v>>>(bits-=8))&255)}
+ const raw=Buffer.from(bytes),step=Math.floor(Date.now()/30000);
+ assert.equal((await staff.confirmMfa(st,me,staff.totp(raw,step-1),key)).ok,true);
+ assert.equal(await staff.hasMfaAdmin(st),true);
+ l=await staff.login(st,{email:"recovery@example.invalid",password:p,code:staff.totp(raw,step)},key);assert.equal(l.ok,true);
+ const m=await staff.session(st,req(l)),code=staff.totp(raw,step+1);
+ assert.equal((await staff.recoveryCodes(st,m,{password:"wrong",code},key)).ok,false);
+ const result=await staff.recoveryCodes(st,m,{password:p,code},key);assert.equal(result.ok,true);assert.equal(result.codes.length,8);
+ const stored=await st.get("staff/registry-v1");assert.equal(JSON.stringify(stored).includes(result.codes[0]),false);
+ const b={email:"recovery@example.invalid",password:p,code:result.codes[0]};
+ const attempts=await Promise.all([staff.login(st,b,key),staff.login(st,b,key)]);assert.equal(attempts.filter(x=>x.ok).length,1);
+});
+
+test("encrypted synthetic backup restores to empty rehearsal store and rejects tampering",async()=>{
+ const {encryptSnapshot,decryptSnapshot,restoreRehearsal}=await import("../netlify/lib/backup-rehearsal.mjs");
+ const key=Buffer.alloc(32,7),records=[{key:"commercial/registry-v1",data:{orders:{test:{state:"sandbox_paid"}}}},{key:"staff/registry-v1",data:{accounts:{},sessions:{}}}];
+ const snapshot=encryptSnapshot(records,key);assert.equal(JSON.stringify(snapshot).includes("sandbox_paid"),false);
+ assert.deepEqual(decryptSnapshot(snapshot,key),records);
+ assert.throws(()=>decryptSnapshot(snapshot,Buffer.alloc(32,8)));
+ assert.throws(()=>decryptSnapshot({...snapshot,tag:Buffer.alloc(16).toString("base64")},key));
+ const target=new Store();assert.equal((await restoreRehearsal(snapshot,key,target)).verified,2);
+ await assert.rejects(()=>restoreRehearsal(snapshot,key,target));
+});
+
+test("sandbox boundary rejects production and alternate hosts",async()=>{
+ const {sandboxRequest,legacyStaffAllowed}=await import("../netlify/lib/sandbox-boundary.mjs");
+ const req=new Request("https://payment-testing--cassidyprimeit-sandbox.netlify.app/api/staff/me");
+ assert.equal(sandboxRequest(req,"branch-deploy"),true);
+ for(const context of ["production","deploy-preview",undefined])assert.equal(sandboxRequest(req,context),false);
+ for(const host of ["cassidyprimeit.co.za","cassidyprimeit.netlify.app","cassidyprimeit-sandbox.netlify.app","payment-testing--cassidyprimeit.netlify.app"])assert.equal(sandboxRequest(new Request("https://"+host+"/api/staff/me"),"branch-deploy"),false);
+ assert.equal(legacyStaffAllowed(null),false);
+ for(const role of ["manager","engineer","commercial"])assert.equal(legacyStaffAllowed({role,mfaEnabled:true}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:false}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:true}),false);
+ assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:false}),true);
+});

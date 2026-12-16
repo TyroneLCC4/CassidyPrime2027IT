@@ -1,0 +1,85 @@
+import {randomBytes,createHash,createHmac,createCipheriv,createDecipheriv,scrypt as derive,timingSafeEqual} from "node:crypto";
+import {promisify} from "node:util";
+const scrypt=promisify(derive), key="staff/registry-v1", roles=["admin","manager","engineer","commercial"];
+const digest=x=>createHash("sha256").update(x).digest("hex");
+const email=x=>typeof x==="string"?x.trim().toLowerCase():"";
+const validPassword=x=>typeof x==="string"&&x.length>=14&&x.length<=128;
+const read=async store=>await store.get(key,{type:"json",consistency:"strong"})||{accounts:{},sessions:{}};
+async function change(store,fn){
+ for(let i=0;i<8;i++){
+ const old=await store.getWithMetadata(key,{type:"json",consistency:"strong"}),s=old?.data||{accounts:{},sessions:{}};
+ const result=fn(s);if(!result.ok)return result;
+ const w=await store.set(key,JSON.stringify(s),old?{onlyIfMatch:old.etag}:{onlyIfNew:true});
+ if(w?.modified===true)return result;if(w?.modified!==false)throw Error("Atomic staff storage unavailable");
+ }throw Error("Staff storage busy");
+}
+const fail=error=>({ok:false,error});
+const view=({id,name,email,role,active,mustChange,mfa})=>({id,name,email,role,active,mustChange,mfaEnabled:!!mfa});
+async function password(p){const salt=randomBytes(16).toString("hex");return {salt,hash:(await scrypt(p,salt,64)).toString("hex")}}
+export async function list(store){return Object.values((await read(store)).accounts).map(view)}
+export async function create(store,b){
+ const e=email(b.email),name=typeof b.name==="string"?b.name.trim().slice(0,100):"";
+ if(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e)||!roles.includes(b.role))return fail("Invalid staff details.");
+ const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
+ return change(store,s=>{if(Object.values(s.accounts).some(a=>a.email===e)||Object.keys(s.accounts).length>=100)return fail("Duplicate email or staff limit reached.");
+ const id=randomBytes(16).toString("hex"),a={id,name,email:e,role:b.role,active:true,mustChange:true,temporaryExpires:Date.now()+86400000,version:1,...credentials};s.accounts[id]=a;return {ok:true,account:view(a),temporary}});
+}
+export async function update(store,b){
+ const temporary=b.action==="reset"?randomBytes(24).toString("base64url"):null,credentials=temporary?await password(temporary):null;
+ return change(store,s=>{const a=Object.hasOwn(s.accounts,b.id)?s.accounts[b.id]:null;if(!a)return fail("Staff not found.");
+ if(b.action==="reset"){Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+86400000});}
+ else if(b.action==="state"&&typeof b.active==="boolean")a.active=b.active;
+ else if(b.action==="role"&&roles.includes(b.role))a.role=b.role;
+ else if(b.action!=="revoke")return fail("Invalid action.");
+ a.version++;delete a.pendingMfa;return {ok:true,account:view(a),...(temporary?{temporary}:{})}});
+}
+export async function login(store,b,encryptionKey){
+ const e=email(b.email),a=Object.values((await read(store)).accounts).find(x=>x.email===e);
+ if(typeof b.password!=="string"||b.password.length>128)return fail("Invalid credentials.");
+ const candidate=await scrypt(b.password,a?.salt||"00000000000000000000000000000000",64);
+ if(!a||!a.active||(a.mustChange&&(!Number.isFinite(a.temporaryExpires)||a.temporaryExpires<=Date.now()))||!(/^[a-f0-9]{128}$/.test(a.hash))||!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ const token=randomBytes(32).toString("hex"),k=digest(token),now=Date.now();
+ return change(store,s=>{const current=s.accounts[a.id];if(!current?.active||current.version!==a.version)return fail("Invalid credentials.");
+ if(current.mfa){const step=verifyCode(unseal(current.mfa.secret,encryptionKey),b.code,current.mfa.last,now);if(step===null){const code=typeof b.code==="string"?b.code.trim().toLowerCase():"";const hash=/^[a-f0-9]{32}$/.test(code)?digest(code):null;const index=hash?(current.mfa.recovery||[]).indexOf(hash):-1;if(index<0)return fail("Invalid credentials or authenticator code.");current.mfa.recovery.splice(index,1);delete current.pendingMfa;}else current.mfa.last=step;}
+ for(const [id,v] of Object.entries(s.sessions))if(v.exp<=now||s.accounts[v.id]?.version!==v.version)delete s.sessions[id];
+ if(Object.keys(s.sessions).length>=1000)return fail("Session capacity reached.");
+ s.sessions[k]={id:a.id,version:a.version,exp:now+28800000};return {ok:true,token,account:view(current)}});
+}
+export function token(req){return (req.headers.get("cookie")||"").match(/(?:^|;\s*)cpt_staff=([a-f0-9]{64})(?:;|$)/)?.[1]}
+export const cookie=(t="")=>"cpt_staff="+t+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+(t?28800:0);
+export async function session(store,req){const t=token(req);if(!t)return null;const s=await read(store),v=s.sessions[digest(t)],a=v&&s.accounts[v.id];return a?.active&&v.exp>Date.now()&&v.version===a.version?{...view(a),version:a.version}:null}
+export async function logout(store,req){const t=token(req);if(!t)return {ok:true};return change(store,s=>{delete s.sessions[digest(t)];return {ok:true}})}
+export async function replacePassword(store,me,p){if(!validPassword(p))return fail("Use 14–128 characters.");const credentials=await password(p);return change(store,s=>{const a=s.accounts[me.id];if(!a?.active||a.version!==me.version)return fail("Session changed.");Object.assign(a,credentials,{mustChange:false,temporaryExpires:null,version:a.version+1});return {ok:true}})}
+
+export async function throttle(store,key,limit,now=Date.now()){
+ const path="throttle/"+key;
+ for(let i=0;i<8;i++){
+ const prev=await store.getWithMetadata(path,{type:"json",consistency:"strong"});
+ const old=prev?.data, state=old&&now-old.start<900000?old:{start:now,n:0};
+ if(state.n>=limit)return false;
+ state.n++;
+ const w=await store.set(path,JSON.stringify(state),prev?{onlyIfMatch:prev.etag}:{onlyIfNew:true});
+ if(w?.modified===true)return true;
+ if(w?.modified!==false)throw Error("Atomic throttle unavailable");
+ }return false;
+}
+
+const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32(buf){let bits=0,v=0,out="";for(const b of buf){v=(v<<8)|b;bits+=8;while(bits>=5){out+=alphabet[(v>>>(bits-=5))&31]}}if(bits)out+=alphabet[(v<<(5-bits))&31];return out}
+const keyFor=k=>createHash("sha256").update("staff-mfa-v1:"+k).digest();
+function seal(raw,k){const iv=randomBytes(12),c=createCipheriv("aes-256-gcm",keyFor(k),iv);return Buffer.concat([iv,c.update(raw),c.final(),c.getAuthTag()]).toString("base64")}
+function unseal(v,k){const b=Buffer.from(v,"base64"),d=createDecipheriv("aes-256-gcm",keyFor(k),b.subarray(0,12));d.setAuthTag(b.subarray(-16));return Buffer.concat([d.update(b.subarray(12,-16)),d.final()])}
+export function totp(raw,step){const b=Buffer.alloc(8);b.writeBigUInt64BE(BigInt(step));const h=createHmac("sha1",raw).update(b).digest(),i=h[19]&15;return String((h.readUInt32BE(i)&0x7fffffff)%1000000).padStart(6,"0")}
+function verifyCode(raw,code,last,now=Date.now()){if(typeof code!=="string"||!/^\d{6}$/.test(code))return null;const step=Math.floor(now/30000);for(const n of [step,step-1,step+1])if(n>(last??-1)&&timingSafeEqual(Buffer.from(totp(raw,n)),Buffer.from(code)))return n;return null}
+export async function beginMfa(store,me,k){const raw=randomBytes(20);return change(store,s=>{const a=s.accounts[me.id];if(!a?.active||a.version!==me.version||a.mustChange||a.mfa)return fail("MFA enrollment unavailable.");a.pendingMfa={secret:seal(raw,k),expires:Date.now()+600000};return {ok:true,secret:base32(raw)}})}
+export async function confirmMfa(store,me,code,k){return change(store,s=>{const a=s.accounts[me.id];if(!a?.active||a.version!==me.version||a.mustChange||a.mfa||!a.pendingMfa||a.pendingMfa.expires<=Date.now())return fail("Start enrollment again.");const step=verifyCode(unseal(a.pendingMfa.secret,k),code,null);if(step===null)return fail("Invalid authenticator code.");a.mfa={secret:a.pendingMfa.secret,last:step};delete a.pendingMfa;a.version++;return {ok:true}})}
+
+export async function recoveryCodes(store,me,b,k){
+ const a=(await read(store)).accounts[me.id];
+ if(!a?.active||!a.mfa||a.mustChange||a.version!==me.version||typeof b.password!=="string"||b.password.length>128)return fail("Authentication required.");
+ const candidate=await scrypt(b.password,a.salt,64);
+ if(!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ const codes=Array.from({length:8},()=>randomBytes(16).toString("hex"));
+ return change(store,s=>{const current=s.accounts[me.id];if(!current?.active||current.version!==me.version||!current.mfa)return fail("Session changed.");const step=verifyCode(unseal(current.mfa.secret,k),b.code,current.mfa.last);if(step===null)return fail("Use a fresh authenticator code.");current.mfa.last=step;current.mfa.recovery=codes.map(digest);return {ok:true,codes}});
+}
+export async function hasMfaAdmin(store){return Object.values((await read(store)).accounts).some(a=>a.active&&a.role==="admin"&&!a.mustChange&&a.mfa)}
