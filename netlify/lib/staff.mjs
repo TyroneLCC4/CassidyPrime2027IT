@@ -24,9 +24,11 @@ export async function create(store,b){
  return change(store,s=>{if(Object.values(s.accounts).some(a=>a.email===e)||Object.keys(s.accounts).length>=100)return fail("Duplicate email or staff limit reached.");
  const id=randomBytes(16).toString("hex"),a={id,name,email:e,role:b.role,active:true,mustChange:true,temporaryExpires:Date.now()+86400000,version:1,...credentials};s.accounts[id]=a;return {ok:true,account:view(a),temporary}});
 }
-export async function update(store,b){
+export async function update(store,b,actor){
  const temporary=b.action==="reset"?randomBytes(24).toString("base64url"):null,credentials=temporary?await password(temporary):null;
- return change(store,s=>{const a=Object.hasOwn(s.accounts,b.id)?s.accounts[b.id]:null;if(!a)return fail("Staff not found.");
+ return change(store,s=>{const caller=actor&&s.accounts[actor.id];if(!caller?.active||caller.role!=="admin"||caller.mustChange||!caller.mfa||caller.version!==actor.version)return fail("Administrator session changed.");const a=Object.hasOwn(s.accounts,b.id)?s.accounts[b.id]:null;if(!a)return fail("Staff not found.");
+ const ready=x=>x.active&&x.role==="admin"&&!x.mustChange&&!!x.mfa;
+ if(ready(a)&&!Object.values(s.accounts).some(x=>x.id!==a.id&&ready(x))&&(b.action==="reset"||b.action==="state"&&b.active===false||b.action==="role"&&b.role!=="admin"))return fail("Cannot disable the last MFA administrator.");
  if(b.action==="reset"){Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+86400000});}
  else if(b.action==="state"&&typeof b.active==="boolean")a.active=b.active;
  else if(b.action==="role"&&roles.includes(b.role))a.role=b.role;

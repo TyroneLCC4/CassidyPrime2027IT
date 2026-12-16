@@ -64,3 +64,15 @@ test("sandbox boundary rejects production and alternate hosts",async()=>{
  assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:true}),false);
  assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:false}),true);
 });
+
+test("staff administration rejects absent actor and protects last MFA administrator atomically",async()=>{
+ const st=new Store(),id="admin",other="other";
+ const a={id,active:true,role:"admin",mustChange:false,mfa:{secret:"synthetic"},version:1};
+ await st.set("staff/registry-v1",JSON.stringify({accounts:{[id]:a,[other]:{...a,id:other}},sessions:{}}),{onlyIfNew:true});
+ assert.equal((await staff.update(st,{id,action:"state",active:false})).ok,false);
+ const results=await Promise.all([staff.update(st,{id:other,action:"state",active:false},{id,version:1}),staff.update(st,{id,action:"state",active:false},{id:other,version:1})]);
+ assert.equal(results.filter(r=>r.ok).length,1);
+ const remaining=(await staff.list(st)).find(x=>x.active);
+ assert.equal((await staff.update(st,{id:remaining.id,action:"role",role:"engineer"},{id:remaining.id,version:1})).ok,false);
+ assert.equal((await staff.update(st,{id:remaining.id,action:"reset"},{id:remaining.id,version:1})).ok,false);
+});
