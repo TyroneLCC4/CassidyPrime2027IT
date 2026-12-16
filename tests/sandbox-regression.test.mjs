@@ -116,3 +116,18 @@ test("reconciliation checkpoint advances only after successful page and repeats 
 test("candidate API and scheduled worker retain unconditional activation blocks",async()=>{const {readFile}=await import("node:fs/promises");const a=await readFile(new URL("../netlify/functions/api.mjs",import.meta.url),"utf8"),w=await readFile(new URL("../netlify/functions/reconcile.mjs",import.meta.url),"utf8");assert.ok(a.indexOf('return J({error:"Production candidate is not activated."},503)')<a.indexOf('const open=kind=>productionStore'));assert.ok(w.includes('status:503'));assert.ok(!w.includes("getStore"));});
 
 test("no-code recovery denies absent actor before mutation",async()=>{const st=new Store();assert.equal((await staff.approveRecovery(st,null,{id:"missing",password:"synthetic-password"},"synthetic")).ok,false);assert.equal(st.data.size,0);});
+
+test("dual recovery requires independent fresh approvals and revokes target credentials",async()=>{
+ const st=new Store(),k="synthetic-recovery-key",p="synthetic-password-123",decode=s=>{let bits=0,v=0,bytes=[];for(const c of s){v=(v<<5)|"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);bits+=5;if(bits>=8)bytes.push((v>>>(bits-=8))&255)}return Buffer.from(bytes)};
+ const enroll=async(r,email)=>{const req=l=>new Request("https://example.test",{headers:{cookie:"cpt_staff="+l.token}});let l=await staff.login(st,{email,password:r.temporary},k);assert.equal((await staff.replacePassword(st,await staff.session(st,req(l)),p)).ok,true);l=await staff.login(st,{email,password:p},k);const me=await staff.session(st,req(l)),en=await staff.beginMfa(st,me,k),raw=decode(en.secret);assert.equal((await staff.confirmMfa(st,me,staff.totp(raw,Math.floor(Date.now()/30000)-1),k)).ok,true);const a=(await st.get("staff/registry-v1")).accounts[me.id];return {me:{id:a.id,version:a.version},raw,email}};
+ const first=await enroll(await staff.provisionInitialAdmin(st,{name:"First",email:"first@example.test"}),"first@example.test");
+ const second=await enroll(await staff.create(st,{name:"Second",email:"second@example.test",role:"admin"},first.me),"second@example.test");
+ const target=await enroll(await staff.create(st,{name:"Target",email:"target@example.test",role:"engineer"},first.me),"target@example.test");
+ const body=x=>({id:target.me.id,password:p,reason:"Synthetic verified identity",code:staff.totp(x.raw,Math.floor(Date.now()/30000))});
+ assert.equal((await staff.approveRecovery(st,first.me,{...body(first),id:first.me.id},k)).ok,false);
+ assert.equal((await staff.approveRecovery(st,first.me,body(first),k)).pending,true);
+ assert.equal((await staff.approveRecovery(st,first.me,{...body(first),code:staff.totp(first.raw,Math.floor(Date.now()/30000)+1)},k)).ok,false);
+ const result=await Promise.all([staff.approveRecovery(st,second.me,body(second),k),staff.approveRecovery(st,second.me,body(second),k)]);
+ assert.equal(result.filter(x=>x.ok&&!x.pending).length,1);
+ const a=(await st.get("staff/registry-v1")).accounts[target.me.id];assert.equal(a.mfa,undefined);assert.equal(a.mustChange,true);assert.equal(a.version,target.me.version+1);assert.deepEqual(a.lastRecovery.approvers,[first.me.id,second.me.id]);
+});
