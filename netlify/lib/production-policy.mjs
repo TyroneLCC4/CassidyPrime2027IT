@@ -7,3 +7,8 @@ export function productionStoreName(kind){
  if(!Object.hasOwn(names,kind))throw Error("Unknown production store");
  return names[kind];
 }
+
+export function productionStore(req,env,kind,open){
+ if(!productionIdentity(req,env))throw Error("Production identity rejected");
+ return open({name:productionStoreName(kind),consistency:"strong"});
+}

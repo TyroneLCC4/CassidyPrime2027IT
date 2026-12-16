@@ -17,11 +17,11 @@ const fail=error=>({ok:false,error});
 const view=({id,name,email,role,active,mustChange,mfa})=>({id,name,email,role,active,mustChange,mfaEnabled:!!mfa});
 async function password(p){const salt=randomBytes(16).toString("hex");return {salt,hash:(await scrypt(p,salt,64)).toString("hex")}}
 export async function list(store){return Object.values((await read(store)).accounts).map(view)}
-export async function create(store,b){
+export async function create(store,b,actor){
  const e=email(b.email),name=typeof b.name==="string"?b.name.trim().slice(0,100):"";
  if(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e)||!roles.includes(b.role))return fail("Invalid staff details.");
  const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
- return change(store,s=>{if(Object.values(s.accounts).some(a=>a.email===e)||Object.keys(s.accounts).length>=100)return fail("Duplicate email or staff limit reached.");
+ return change(store,s=>{const caller=actor&&s.accounts[actor.id];if(!caller?.active||caller.role!=="admin"||caller.mustChange||!caller.mfa||caller.version!==actor.version)return fail("Administrator session changed.");if(Object.values(s.accounts).some(a=>a.email===e)||Object.keys(s.accounts).length>=100)return fail("Duplicate email or staff limit reached.");
  const id=randomBytes(16).toString("hex"),a={id,name,email:e,role:b.role,active:true,mustChange:true,temporaryExpires:Date.now()+86400000,version:1,...credentials};s.accounts[id]=a;return {ok:true,account:view(a),temporary}});
 }
 export async function update(store,b,actor){
@@ -33,7 +33,7 @@ export async function update(store,b,actor){
  else if(b.action==="state"&&typeof b.active==="boolean")a.active=b.active;
  else if(b.action==="role"&&roles.includes(b.role))a.role=b.role;
  else if(b.action!=="revoke")return fail("Invalid action.");
- a.version++;delete a.pendingMfa;return {ok:true,account:view(a),...(temporary?{temporary}:{})}});
+ a.version++;delete a.pendingMfa;delete a.pendingReplacement;return {ok:true,account:view(a),...(temporary?{temporary}:{})}});
 }
 export async function login(store,b,encryptionKey){
  const e=email(b.email),a=Object.values((await read(store)).accounts).find(x=>x.email===e);
@@ -85,3 +85,28 @@ export async function recoveryCodes(store,me,b,k){
  return change(store,s=>{const current=s.accounts[me.id];if(!current?.active||current.version!==me.version||!current.mfa)return fail("Session changed.");const step=verifyCode(unseal(current.mfa.secret,k),b.code,current.mfa.last);if(step===null)return fail("Use a fresh authenticator code.");current.mfa.last=step;current.mfa.recovery=codes.map(digest);return {ok:true,codes}});
 }
 export async function hasMfaAdmin(store){return Object.values((await read(store)).accounts).some(a=>a.active&&a.role==="admin"&&!a.mustChange&&a.mfa)}
+
+ // Operator-only primitive; no HTTP bootstrap route.
+export async function provisionInitialAdmin(store,b){
+ const e=email(b.email),name=typeof b.name==="string"?b.name.trim().slice(0,100):"";
+ if(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e))return fail("Invalid administrator details.");
+ const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
+ return change(store,s=>{if(Object.keys(s.accounts).length||Object.keys(s.sessions).length||s.bootstrapUsed)return fail("Initial provisioning unavailable.");
+ const id=randomBytes(16).toString("hex"),a={id,name,email:e,role:"admin",active:true,mustChange:true,temporaryExpires:Date.now()+86400000,version:1,...credentials};
+ s.accounts[id]=a;s.bootstrapUsed=true;return {ok:true,account:view(a),temporary}});
+}
+export async function beginReplacement(store,me,b,k){
+ const a=(await read(store)).accounts[me?.id];
+ if(!a?.active||!a.mfa||a.mustChange||a.version!==me.version||!validPassword(b.password)||!/^[a-f0-9]{128}$/.test(a.hash))return fail("Authentication required.");
+ if(!timingSafeEqual(await scrypt(b.password,a.salt,64),Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
+ const raw=randomBytes(20);
+ return change(store,s=>{const x=s.accounts[me.id];if(!x?.active||x.version!==me.version||!x.mfa||x.mustChange)return fail("Session changed.");
+ const step=verifyCode(unseal(x.mfa.secret,k),b.code,x.mfa.last);
+ if(step===null)return fail("Fresh existing authenticator code required.");
+ x.mfa.last=step;x.pendingReplacement={secret:seal(raw,k),expires:Date.now()+600000};return {ok:true,secret:base32(raw)}});
+}
+export async function confirmReplacement(store,me,code,k){
+ return change(store,s=>{const a=s.accounts[me?.id];if(!a?.active||a.version!==me.version||a.mustChange||!a.mfa||!a.pendingReplacement||a.pendingReplacement.expires<=Date.now())return fail("Start replacement again.");
+ const step=verifyCode(unseal(a.pendingReplacement.secret,k),code,null);if(step===null)return fail("Invalid new authenticator code.");
+ a.mfa={secret:a.pendingReplacement.secret,last:step};delete a.pendingReplacement;delete a.pendingMfa;a.version++;return {ok:true}});
+}

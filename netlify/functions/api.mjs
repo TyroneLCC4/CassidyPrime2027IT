@@ -111,7 +111,7 @@ export default async (req) => {
         const legacy=adminOf(req),allowed=String(process.env.ADMIN_EMAIL||"").toLowerCase().split(",").map(x=>x.trim()).includes(String(legacy?.email||"").toLowerCase());
         if(!legacyStaffAllowed(me))return J({error:"Individual MFA administrator access required."},403);
         if(m==="GET")return J(await staff.list(store));
-        if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b):await staff.update(store,b,me);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
+        if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b,me):await staff.update(store,b,me);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
       if(r==="staff/tickets"&&["admin","manager","engineer"].includes(me.role)){
