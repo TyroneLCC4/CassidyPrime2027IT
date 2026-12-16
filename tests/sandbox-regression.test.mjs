@@ -20,3 +20,34 @@ test("atomic throttle under concurrent requests",async()=>{const st=new Store();
 test("temporary password replacement revokes session",async()=>{const st=new Store(),r=await staff.create(st,{name:"Test",email:"test@example.invalid",role:"engineer"});assert.equal(r.ok,true);const l=await staff.login(st,{email:"test@example.invalid",password:r.temporary});assert.equal(l.ok,true);const req=new Request("https://example.invalid",{headers:{cookie:"cpt_staff="+l.token}});const me=await staff.session(st,req);assert.equal(me.mustChange,true);assert.equal((await staff.replacePassword(st,me,"synthetic-password-123")).ok,true);assert.equal(await staff.session(st,req),null)});
 
 test("TOTP RFC test vector truncated to six digits",()=>{assert.equal(staff.totp(Buffer.from("12345678901234567890"),1),"287082")});
+
+test("recovery codes require password and fresh TOTP and are single use",async()=>{
+ const st=new Store(),key="synthetic-encryption-key",p="synthetic-password-123",r=await staff.create(st,{name:"Recovery",email:"recovery@example.invalid",role:"admin"});
+ const req=l=>new Request("https://example.invalid",{headers:{cookie:"cpt_staff="+l.token}});
+ let l=await staff.login(st,{email:"recovery@example.invalid",password:r.temporary},key);
+ await staff.replacePassword(st,await staff.session(st,req(l)),p);
+ l=await staff.login(st,{email:"recovery@example.invalid",password:p},key);
+ const me=await staff.session(st,req(l)),en=await staff.beginMfa(st,me,key);
+ const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let bits=0,v=0,bytes=[];for(const c of en.secret){v=(v<<5)|alphabet.indexOf(c);bits+=5;if(bits>=8)bytes.push((v>>>(bits-=8))&255)}
+ const raw=Buffer.from(bytes),step=Math.floor(Date.now()/30000);
+ assert.equal((await staff.confirmMfa(st,me,staff.totp(raw,step-1),key)).ok,true);
+ assert.equal(await staff.hasMfaAdmin(st),true);
+ l=await staff.login(st,{email:"recovery@example.invalid",password:p,code:staff.totp(raw,step)},key);assert.equal(l.ok,true);
+ const m=await staff.session(st,req(l)),code=staff.totp(raw,step+1);
+ assert.equal((await staff.recoveryCodes(st,m,{password:"wrong",code},key)).ok,false);
+ const result=await staff.recoveryCodes(st,m,{password:p,code},key);assert.equal(result.ok,true);assert.equal(result.codes.length,8);
+ const stored=await st.get("staff/registry-v1");assert.equal(JSON.stringify(stored).includes(result.codes[0]),false);
+ const b={email:"recovery@example.invalid",password:p,code:result.codes[0]};
+ const attempts=await Promise.all([staff.login(st,b,key),staff.login(st,b,key)]);assert.equal(attempts.filter(x=>x.ok).length,1);
+});
+
+test("encrypted synthetic backup restores to empty rehearsal store and rejects tampering",async()=>{
+ const {encryptSnapshot,decryptSnapshot,restoreRehearsal}=await import("../netlify/lib/backup-rehearsal.mjs");
+ const key=Buffer.alloc(32,7),records=[{key:"commercial/registry-v1",data:{orders:{test:{state:"sandbox_paid"}}}},{key:"staff/registry-v1",data:{accounts:{},sessions:{}}}];
+ const snapshot=encryptSnapshot(records,key);assert.equal(JSON.stringify(snapshot).includes("sandbox_paid"),false);
+ assert.deepEqual(decryptSnapshot(snapshot,key),records);
+ assert.throws(()=>decryptSnapshot(snapshot,Buffer.alloc(32,8)));
+ assert.throws(()=>decryptSnapshot({...snapshot,tag:Buffer.alloc(16).toString("base64")},key));
+ const target=new Store();assert.equal((await restoreRehearsal(snapshot,key,target)).verified,2);
+ await assert.rejects(()=>restoreRehearsal(snapshot,key,target));
+});

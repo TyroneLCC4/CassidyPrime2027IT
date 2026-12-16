@@ -1,0 +1,8 @@
+# Sandbox disaster recovery runbook — draft
+Scope: payment-testing only. No production access or writes.
+Proposed targets for owner approval: RPO 24 hours, RTO 4 hours.
+Inventory: tickets, clients, audit, ratelimit, staff-sandbox-v1, AI metering/commercial store (confirm exact runtime name), repository commit, Netlify deployment configuration and environment secret inventory. Do not copy secret values into GitHub.
+Before a real snapshot: confirm sandbox project identity and store names, stop writes during capture or establish a consistent snapshot mechanism, enumerate all pages and preserve record types, counts and checksums. Keep backup encryption key separate from session secrets and backup storage. Never upload customer records or credentials to CI artifacts.
+Restore only into a newly provisioned isolated sandbox store/project. Verify counts, record integrity, ticket/company relationships, financial totals and access controls. Revoke restored sessions and review restored credentials before exposing a restored system. Disable external payment and AI calls during rehearsal. Never overwrite live stores.
+The backup-rehearsal module is a synthetic JSON encryption and restore test helper, not a deployed backup service. It does not enumerate Netlify stores, schedule snapshots, or implement live recovery. Partial restore failures require discarding the rehearsal target.
+Record source commit, deployment ID, snapshot time, operator, checksum, recovery duration, test outcomes and approval. Proposed retention: daily 7 days, weekly 4 weeks, subject to privacy and owner approval. Actual encrypted storage destination, key custody, scheduling, retention and restore exercise remain outstanding.
