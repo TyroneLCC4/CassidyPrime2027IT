@@ -33,14 +33,14 @@ export async function update(store,b){
  else if(b.action!=="revoke")return fail("Invalid action.");
  a.version++;delete a.pendingMfa;return {ok:true,account:view(a),...(temporary?{temporary}:{})}});
 }
-export async function login(store,b,k){
+export async function login(store,b,encryptionKey){
  const e=email(b.email),a=Object.values((await read(store)).accounts).find(x=>x.email===e);
  if(typeof b.password!=="string"||b.password.length>128)return fail("Invalid credentials.");
  const candidate=await scrypt(b.password,a?.salt||"00000000000000000000000000000000",64);
  if(!a||!a.active||(a.mustChange&&(!Number.isFinite(a.temporaryExpires)||a.temporaryExpires<=Date.now()))||!(/^[a-f0-9]{128}$/.test(a.hash))||!timingSafeEqual(candidate,Buffer.from(a.hash,"hex")))return fail("Invalid credentials.");
  const token=randomBytes(32).toString("hex"),k=digest(token),now=Date.now();
  return change(store,s=>{const current=s.accounts[a.id];if(!current?.active||current.version!==a.version)return fail("Invalid credentials.");
- if(current.mfa){const step=verifyCode(unseal(current.mfa.secret,k),b.code,current.mfa.last,now);if(step===null)return fail("Invalid credentials or authenticator code.");current.mfa.last=step;}
+ if(current.mfa){const step=verifyCode(unseal(current.mfa.secret,encryptionKey),b.code,current.mfa.last,now);if(step===null)return fail("Invalid credentials or authenticator code.");current.mfa.last=step;}
  for(const [id,v] of Object.entries(s.sessions))if(v.exp<=now||s.accounts[v.id]?.version!==v.version)delete s.sessions[id];
  if(Object.keys(s.sessions).length>=1000)return fail("Session capacity reached.");
  s.sessions[k]={id:a.id,version:a.version,exp:now+28800000};return {ok:true,token,account:view(current)}});
