@@ -110,9 +110,9 @@ export default async (req) => {
       if(r==="staff/mfa/recovery"&&m==="POST"){if(!me||me.mustChange||!me.mfaEnabled)return J({error:"MFA staff session required."},403);if(!await staff.throttle(store,"recovery-"+me.id,5))return J({error:"Too many attempts."},429);const result=await staff.recoveryCodes(store,me,await body(),secret());if(result.ok)await audit(me.id,"staff.mfa.recovery.generated",me.id);return J(result,result.ok?200:400);}
       if(r==="staff/accounts"){
         const legacy=adminOf(req),allowed=String(process.env.ADMIN_EMAIL||"").toLowerCase().split(",").map(x=>x.trim()).includes(String(legacy?.email||"").toLowerCase());
-        if(me?!( !me.mustChange&&me.mfaEnabled&&me.role==="admin"):false)return J({error:"Individual MFA administrator access required."},403);
+        if(!legacyStaffAllowed(me))return J({error:"Individual MFA administrator access required."},403);
         if(m==="GET")return J(await staff.list(store));
-        if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b):await staff.update(store,b);if(result.ok)await audit(me?.id||legacy.email,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
+        if(m==="POST"){const b=await body(),result=b.action==="create"?await staff.create(store,b):await staff.update(store,b);if(result.ok)await audit(me.id,"staff."+b.action,result.account.id);return J(result,result.ok?200:400);}
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
       if(r==="staff/tickets"&&["admin","manager","engineer"].includes(me.role)){

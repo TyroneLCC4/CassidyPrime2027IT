@@ -64,3 +64,9 @@ test("sandbox boundary rejects production and alternate hosts",async()=>{
  assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:true}),false);
  assert.equal(legacyStaffAllowed({role:"admin",mfaEnabled:true,mustChange:false}),true);
 });
+
+test("staff accounts route denies absent session before reads or mutations",async()=>{
+ const {readFile}=await import("node:fs/promises");const source=await readFile(new URL("../netlify/functions/api.mjs",import.meta.url),"utf8");const route=source.slice(source.indexOf('if(r==="staff/accounts"){'),source.indexOf('if(!me||me.mustChange||!me.mfaEnabled)'));
+ assert.ok(route.includes("if(!legacyStaffAllowed(me))return J("));assert.ok(route.indexOf("if(!legacyStaffAllowed(me))")<route.indexOf("staff.list(store)"));assert.ok(route.indexOf("if(!legacyStaffAllowed(me))")<route.indexOf("staff.create(store,b)"));
+ const {legacyStaffAllowed}=await import("../netlify/lib/sandbox-boundary.mjs");assert.equal(legacyStaffAllowed(null),false);assert.equal(legacyStaffAllowed(undefined),false);
+});
