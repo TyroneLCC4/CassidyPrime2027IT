@@ -1,6 +1,7 @@
 import * as commercial from "./ai-commercial.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import {productionStore} from "./production-policy.mjs";
 // Pilot allowance policy; passes expire at the end of the UTC calendar month.
 export const plans=Object.freeze({payg:{name:"Pay as you use IT",limit:0},session:{name:"AI troubleshooting pass",limit:15},standalone:{name:"AI support subscription",limit:100},essential:{name:"Essential IT",limit:150},professional:{name:"Professional IT",limit:400},managed:{name:"Managed IT",limit:1000}});
 export const freeLimit=5;
@@ -18,11 +19,8 @@ export function estimatedMicros(model,payload){
  // Conservative input bytes + framing margin and maximum output; not an exact invoice.
  return Math.ceil((Buffer.byteLength(JSON.stringify(payload),"utf8")+4096)*rate[0]+700*rate[1]);
 }
-export function storeFor(req){
- const host=new URL(req.url).hostname;
- if(host!=="payment-testing--cassidyprimeit-sandbox.netlify.app"||process.env.CONTEXT!=="branch-deploy")throw Error("Sandbox store boundary");
- return getStore({name:"ai-access-preview-v1",consistency:"strong"});
-}
+export function storeFor(req){return productionStore(req,process.env,"ai",getStore);}
+
 const day=now=>now.toISOString().slice(0,10),month=now=>day(now).slice(0,7);
 const digestIP=(req,now)=>{const value="cpit-ai:"+day(now)+":"+(req.headers.get("x-nf-client-connection-ip")||"unknown");return process.env.SESSION_SECRET?createHmac("sha256",process.env.SESSION_SECRET).update(value).digest("hex"):hash(value)};
 export function originOK(req){return req.headers.get("origin")===new URL(req.url).origin}

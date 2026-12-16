@@ -1,5 +1,6 @@
 import * as staff from "../lib/staff.mjs";
-import {sandboxRequest,legacyStaffAllowed} from "../lib/sandbox-boundary.mjs";
+import {legacyStaffAllowed} from "../lib/sandbox-boundary.mjs";
+import {productionIdentity,productionStore} from "../lib/production-policy.mjs";
 import * as payfast from "../lib/payfast.mjs";
 import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
@@ -9,7 +10,7 @@ import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 export const config = { path: "/api/*" };
 
 const J = (d, s = 200, h = {}) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json", "cache-control": "no-store", ...h } });
-const T = () => getStore("tickets"), C = () => getStore("clients"), A = () => getStore("audit"), R = () => getStore("ratelimit");
+
 const STATUSES = ["new", "in_progress", "resolved", "reopened", "closed"];
 const SLA = { P1: 30, P2: 120, P3: 480, P4: 1440 };
 const clip = (v, n) => String(v ?? "").trim().slice(0, n);
@@ -18,28 +19,6 @@ const sign = p => { const b = Buffer.from(JSON.stringify(p)).toString("base64url
 const verify = t => { try { const [b, m] = t.split("."); const e = createHmac("sha256", secret()).update(b).digest("base64url"); if (m.length !== e.length || !timingSafeEqual(Buffer.from(m), Buffer.from(e))) return null; const p = JSON.parse(Buffer.from(b, "base64url")); return p.exp > Date.now() ? p : null; } catch { return null; } };
 const same = (a, b) => { const k = "cpt"; return timingSafeEqual(createHmac("sha256", k).update(String(a)).digest(), createHmac("sha256", k).update(String(b)).digest()); };
 const adminOf = req => { const m = (req.headers.get("cookie") || "").match(/cpt_s=([^;]+)/); return m ? verify(m[1]) : null; };
-const audit = (who, action, target, detail = "") => { const at = new Date().toISOString(); return A().setJSON(`${at}_${randomUUID().slice(0, 6)}`, { at, who, action, target, detail }); };
-
-async function limited(req, bucket, max, windowMs, peek = false) {
-  const ip = req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "local";
-  const key = `${bucket}_${ip}`.replace(/[^\w.-]/g, "_"), now = Date.now();
-  let r = await R().get(key, { type: "json" });
-  if (!r || now - r.start > windowMs) r = { n: 0, start: now };
-  if (r.n >= max) return true;
-  if (!peek) { r.n++; await R().setJSON(key, r); }
-  return false;
-}
-const bump = async (req, bucket, windowMs) => {
-  const ip = req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "local";
-  const key = `${bucket}_${ip}`.replace(/[^\w.-]/g, "_"), now = Date.now();
-  let r = await R().get(key, { type: "json" });
-  if (!r || now - r.start > windowMs) r = { n: 0, start: now };
-  r.n++; await R().setJSON(key, r);
-};
-
-const pub = t => ({ id: t.id, status: t.status, priority: t.priority, category: t.category, title: t.title, name: t.name, company: t.company, location: t.location, created: t.created, updated: t.updated, slaDue: t.slaDue, resolvedAt: t.resolvedAt, reopenCount: t.reopenCount || 0, csat: t.csat || null, assignee: t.assignee || "", timeline: (t.timeline || []).filter(e => e.public) });
-const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json" });
-
 const TRIAGE_CATEGORIES = [
   "Microsoft 365 & Exchange",
   "Azure / GCP Cloud",
@@ -81,7 +60,32 @@ export default async (req) => {
   try {
     const r = new URL(req.url).pathname.replace(/^\/api\/?/, "").replace(/\/$/, ""), p = r.split("/"), m = req.method;
     return J({error:"Production candidate is not activated."},503);
-    if(!sandboxRequest(req,process.env.CONTEXT))return J({error:"Not found."},404);
+    if(!productionIdentity(req,process.env))return J({error:"Not found."},404);
+    const open=kind=>productionStore(req,process.env,kind,getStore);
+    const T=()=>open("tickets"),C=()=>open("clients"),A=()=>open("audit"),R=()=>open("ratelimit");
+const audit = (who, action, target, detail = "") => { const at = new Date().toISOString(); return A().setJSON(`${at}_${randomUUID().slice(0, 6)}`, { at, who, action, target, detail }); };
+
+async function limited(req, bucket, max, windowMs, peek = false) {
+  const ip = req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "local";
+  const key = `${bucket}_${ip}`.replace(/[^\w.-]/g, "_"), now = Date.now();
+  let r = await R().get(key, { type: "json" });
+  if (!r || now - r.start > windowMs) r = { n: 0, start: now };
+  if (r.n >= max) return true;
+  if (!peek) { r.n++; await R().setJSON(key, r); }
+  return false;
+}
+const bump = async (req, bucket, windowMs) => {
+  const ip = req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "local";
+  const key = `${bucket}_${ip}`.replace(/[^\w.-]/g, "_"), now = Date.now();
+  let r = await R().get(key, { type: "json" });
+  if (!r || now - r.start > windowMs) r = { n: 0, start: now };
+  r.n++; await R().setJSON(key, r);
+};
+
+const pub = t => ({ id: t.id, status: t.status, priority: t.priority, category: t.category, title: t.title, name: t.name, company: t.company, location: t.location, created: t.created, updated: t.updated, slaDue: t.slaDue, resolvedAt: t.resolvedAt, reopenCount: t.reopenCount || 0, csat: t.csat || null, assignee: t.assignee || "", timeline: (t.timeline || []).filter(e => e.public) });
+const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json" });
+
+
     if(p[0]==="admin"&&m!=="GET"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
     // Legacy shared credentials and cookies are not accepted by the candidate.
     if(p[0]==="admin")return J({error:"Legacy administration retired. Use the individual staff workspace."},410);
@@ -89,8 +93,7 @@ export default async (req) => {
 
     // Separate staff boundary; never issue an unrestricted legacy admin cookie.
     if(p[0]==="staff"){
-      if(new URL(req.url).hostname!=="payment-testing--cassidyprimeit-sandbox.netlify.app")return J({error:"Not found."},404);
-      const store=getStore({name:"staff-sandbox-v1",consistency:"strong"});
+      const store=open("staff");
       if(m!=="GET"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       if(r==="staff/login"&&m==="POST"){
         const b=await body(),accountBucket="staff-account-"+createHmac("sha256",secret()).update(clip(b.email,120).toLowerCase()).digest("hex");
@@ -115,7 +118,7 @@ export default async (req) => {
       }
       if(!me||me.mustChange||!me.mfaEnabled)return J({error:"Staff sign-in, password replacement and MFA enrollment required."},403);
       if(r==="staff/tickets"&&["admin","manager","engineer"].includes(me.role)){
-        const ts=getStore({name:"tickets",consistency:"strong"});
+        const ts=open("tickets");
         const view=t=>({id:t.id,title:t.title,description:t.description,status:t.status,priority:t.priority,company:t.company,assignee:t.assignee,staffId:t.staffId,timeline:t.timeline,hours:t.hours});
         if(m==="GET"){const {blobs}=await ts.list({prefix:"CPT-"});const rows=(await Promise.all(blobs.map(x=>ts.get(x.key,{type:"json"})))).filter(t=>t&&(me.role!=="engineer"||t.staffId===me.id));return J(rows.map(view));}
         if(m==="POST"){

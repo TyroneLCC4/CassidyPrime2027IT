@@ -81,3 +81,27 @@ test("production identity rejects preview, sandbox and mismatched project",async
 
 test("initial administrator provisioning is single use and concurrent safe",async()=>{const st=new Store(),b={name:"Initial",email:"initial@example.test"};const r=await Promise.all([staff.provisionInitialAdmin(st,b),staff.provisionInitialAdmin(st,b)]);assert.equal(r.filter(x=>x.ok).length,1);assert.equal((await staff.list(st)).length,1);assert.equal((await staff.list(st))[0].mustChange,true);assert.equal((await staff.create(st,{...b,email:"other@example.test",role:"admin"})).ok,false);});
 test("production store factory rejects wrong project before opening storage",async()=>{const {productionStore}=await import("../netlify/lib/production-policy.mjs");const req=new Request("https://cassidyprimeit.co.za/api/staff/me"),env={CONTEXT:"production",SITE_ID:"a",CPIT_PRODUCTION_SITE_ID:"a"};let calls=0;const open=o=>{calls++;return o};assert.throws(()=>productionStore(req,{...env,SITE_ID:"b"},"staff",open));assert.equal(calls,0);assert.equal(productionStore(req,env,"staff",open).name,"staff-production-v1");assert.equal(calls,1);});
+
+test("authenticator replacement requires password and old code, preserves old factor until confirmation, revokes sessions and recovery codes",async()=>{
+ const st=new Store(),key="synthetic-key",p="synthetic-password-123",email="rotate@example.test";
+ const r=await staff.provisionInitialAdmin(st,{name:"Rotate",email});
+ const req=l=>new Request("https://example.test",{headers:{cookie:"cpt_staff="+l.token}});
+ let l=await staff.login(st,{email,password:r.temporary},key);
+ await staff.replacePassword(st,await staff.session(st,req(l)),p);
+ l=await staff.login(st,{email,password:p},key);let me=await staff.session(st,req(l));
+ const decode=s=>{let bits=0,v=0,bytes=[];for(const c of s){v=(v<<5)|"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);bits+=5;if(bits>=8)bytes.push((v>>>(bits-=8))&255)}return Buffer.from(bytes)};
+ const en=await staff.beginMfa(st,me,key),raw=decode(en.secret),step=Math.floor(Date.now()/30000);
+ assert.equal((await staff.confirmMfa(st,me,staff.totp(raw,step-1),key)).ok,true);
+ l=await staff.login(st,{email,password:p,code:staff.totp(raw,step)},key);me=await staff.session(st,req(l));
+ assert.equal((await staff.beginReplacement(st,me,{password:"wrong",code:staff.totp(raw,step+1)},key)).ok,false);
+ assert.equal((await staff.beginReplacement(st,me,{password:p,code:staff.totp(raw,step)},key)).ok,false);
+ const before=await st.get("staff/registry-v1"),old=before.accounts[me.id].mfa.secret;
+ before.accounts[me.id].mfa.recovery=["synthetic-digest"];await st.set("staff/registry-v1",JSON.stringify(before),{});
+ const next=await staff.beginReplacement(st,me,{password:p,code:staff.totp(raw,step+1)},key);assert.equal(next.ok,true);
+ assert.equal((await st.get("staff/registry-v1")).accounts[me.id].mfa.secret,old);
+ assert.equal((await staff.confirmReplacement(st,me,"invalid",key)).ok,false);
+ const nr=decode(next.secret);assert.equal((await staff.confirmReplacement(st,me,staff.totp(nr,Math.floor(Date.now()/30000)),key)).ok,true);
+ assert.equal(await staff.session(st,req(l)),null);
+ const after=(await st.get("staff/registry-v1")).accounts[me.id];assert.notEqual(after.mfa.secret,old);assert.equal(after.mfa.recovery,undefined);assert.equal(after.pendingReplacement,undefined);
+ assert.equal((await staff.confirmReplacement(st,me,staff.totp(nr,step),key)).ok,false);
+});
