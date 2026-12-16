@@ -1,3 +1,4 @@
+import {applyTicketDetails} from "../lib/ticket-details.mjs";
 import * as staff from "../lib/staff.mjs";
 import {legacyStaffAllowed} from "../lib/sandbox-boundary.mjs";
 import {productionIdentity,productionStore} from "../lib/production-policy.mjs";
@@ -135,6 +136,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
           for(let i=0;i<8;i++){const prev=await ts.getWithMetadata(b.id,{type:"json",consistency:"strong"}),t=prev?.data;if(!t||(me.role==="engineer"&&t.staffId!==me.id))return J({error:"Ticket unavailable."},404);
           const now=new Date().toISOString();t.timeline??=[];
           if(b.action==="assign"){t.staffId=engineer.id;t.assignee=engineer.name;t.timeline.push({at:now,by:me.id,public:true,text:"Assigned to "+engineer.name});}
+          else if(b.action==="details"){if(!applyTicketDetails(t,b,me,SLA,now))return J({error:"Invalid ticket details."},400);}
           else if(b.action==="update"){if(!["in_progress","resolved"].includes(b.status)||!["new","reopened","in_progress"].includes(t.status)||!clip(b.note,2000))return J({error:"Invalid ticket update."},400);t.status=b.status;if(b.status==="resolved")t.resolvedAt=now;t.timeline.push({at:now,by:me.id,public:false,text:clip(b.note,2000)});t.timeline.push({at:now,by:me.id,public:true,text:"Status changed to "+b.status.replace("_"," ")});}
           else return J({error:"Unknown action."},400);
           t.updated=now;if(await ticketCommit(ts,t,prev.etag,{who:me.id,action:"staff.ticket."+b.action})){await flushTicketAudit(A(),t);return J(view(t));}}
