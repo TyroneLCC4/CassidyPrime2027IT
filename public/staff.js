@@ -38,8 +38,9 @@ async function overview(me){
 
 async function boot(){
  let me;try{me=(await call("me")).account}catch{}
- if(!me){session=null;const e=field("Email","email"),p=field("Password","password");show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
+ if(!me){session=null;const e=field("Email","email"),p=field("Password","password"),code=field("Authenticator code (if enrolled)");code.input.required=false;show(h("form",{class:"card",onsubmit:ev=>{ev.preventDefault();run(async()=>{await call("login",{email:e.input.value,password:p.input.value,code:code.input.value});await boot()})}},h("h2",{},"Individual staff sign in"),e.node,p.node,code.node,h("button",{class:"btn"},"Sign in")),button("Manage staff using existing administrator session",accounts));return}
  if(me.mustChange){session=null;const p=field("New password (14–128 characters)","password");show(h("h2",{},"Replace temporary password"),p.node,button("Save password",async()=>{await call("password",{password:p.input.value});await boot()}));return}
+ if(!me.mfaEnabled){session=null;show(h("h2",{},"Set up authenticator MFA"),h("p",{},"Add a time-based account in your authenticator app. Keep the setup key private."),button("Generate setup key",async()=>{const r=await call("mfa/enroll",{}),code=field("Six-digit authenticator code");show(h("h2",{},"Authenticator setup"),h("p",{},"Manual setup key: "+r.secret),h("p",{},"Use time-based codes, six digits, 30 seconds."),code.node,button("Confirm enrollment",async()=>{await call("mfa/confirm",{code:code.input.value});await boot()}))}),button("Sign out",async()=>{await call("logout",{});await boot()}));return}
  session=me;await overview(me);
 
 }
