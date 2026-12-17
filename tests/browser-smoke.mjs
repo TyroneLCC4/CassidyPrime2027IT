@@ -15,13 +15,21 @@ const origin="http://127.0.0.1:"+server.address().port;
 let browser;
 try{
  browser=await chromium.launch({headless:true});
- for(const width of [375,1440]){
+ for(const width of [320,375,768,1024,1440]){
  const page=await browser.newPage({viewport:{width,height:900}}),errors=[],requests=[];
- let failAI=false,staffAccount=null;
+ let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[];
+ const ticketId="CPT-2026-0123456789ABCDEF1234",stamp="2026-12-17T10:00:00Z";
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",async route=>{
  const url=new URL(route.request().url());
  if(url.origin!==origin)return route.abort();
+ if(url.pathname==="/api/ai/access"&&route.request().method()==="POST"){companyRole="billing";return route.fulfill({json:{ok:true}})}
+ if(url.pathname==="/api/ai/access"&&route.request().method()==="DELETE"){companyRole=null;return route.fulfill({json:{ok:true}})}
+ if(url.pathname==="/api/ai/account"&&companyRole)return route.fulfill({json:{company:{name:"Synthetic Company"},member:{label:"Synthetic member",role:companyRole},allowance:{name:"Synthetic",limit:50,remaining:40},sandboxEnabled:false,livePaymentsEnabled:false,orders:[{id:"synthetic-order",kind:"credits",credits:50,amountCents:5000,state:"live_pending"},{id:"synthetic-quote",kind:"credits",credits:50,amountCents:5000,state:"quoted"}]}});
+ if(url.pathname==="/api/ai/account/request"&&companyRole==="billing"){orderRequests.push(route.request().postDataJSON());return route.fulfill({json:{ok:true}})}
+ if(url.pathname==="/api/tickets"){ticketAttempts.push(route.request().postDataJSON());if(ticketAttempts.length===1)return route.fulfill({status:503,json:{error:"Synthetic temporary failure"}});return route.fulfill({json:{id:ticketId,slaDue:stamp}})}
+ if(url.pathname==="/api/track")return route.fulfill({json:{id:ticketId,title:"Synthetic network issue",name:"Synthetic Customer",location:"Remote",priority:"P3",category:"Network / VPN / Firewall",status:ticketState,slaDue:stamp,resolvedAt:stamp,csat:ticketState==="closed"?{rating:5,at:stamp}:null,timeline:[{text:"Synthetic public note",at:stamp,by:"Support"}]}});
+ if(url.pathname==="/api/respond"){const d=route.request().postDataJSON();if(d.action==="confirm"){assert.equal(d.rating,5);ticketState="closed"}else if(d.action==="reopen"){assert.equal(d.reason,"Synthetic issue remains");ticketState="reopened"}return route.fulfill({json:{ok:true}})}
  if(url.pathname==="/api/ai/access")return route.fulfill({json:{name:"Synthetic free",remaining:5,limit:5,period:"today"}});
  if(url.pathname==="/api/triage"){
  const data=route.request().postDataJSON();requests.push(data);
@@ -49,6 +57,10 @@ try{
  assert.equal(new URL(page.url()).hash,"#track");
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#log");
+ await page.goto(origin+"/");
+ const menu=page.locator("#menuToggle");if(await menu.isVisible()){await menu.click();assert.equal(await menu.getAttribute("aria-expanded"),"true");await page.keyboard.press("Escape");assert.equal(await menu.getAttribute("aria-expanded"),"false");assert.equal(await menu.evaluate(e=>document.activeElement===e),true)}
+ assert.equal(await page.locator("meta[name=robots]").getAttribute("content"),"noindex, nofollow, noarchive");
+ await page.getByRole("link",{name:"Candidate disclosures",exact:true}).click();await page.getByRole("heading",{name:"Candidate data and service disclosures"}).waitFor();
  await page.goto(origin+"/#triage");
  await page.getByLabel("Describe your IT issue").fill("Synthetic Wi-Fi issue");
  await page.locator("#triageSend").click();
@@ -60,6 +72,12 @@ try{
  await page.locator("#triageCreateTicket").click();
  await page.waitForURL("**/portal.html#log");
  assert.equal(await page.locator("textarea").inputValue(),"Synthetic network troubleshooting summary");
+ await page.getByLabel("Your name").fill("Synthetic Customer");await page.getByLabel("Email",{exact:true}).fill("synthetic@example.test");
+ await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("alert").filter({hasText:"Synthetic temporary failure"}).waitFor();
+ await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("heading",{name:"Ticket logged: "+ticketId}).waitFor();assert.equal(ticketAttempts[0].requestId,ticketAttempts[1].requestId);
+ ticketState="resolved";await page.getByRole("button",{name:"Track this ticket"}).click();await page.getByRole("heading",{name:"Is everything working?"}).waitFor();await page.getByLabel("Reason for reopening").fill("Synthetic issue remains");await page.getByRole("button",{name:"Reopen ticket"}).click();await page.getByText("Reopened and re-dispatched",{exact:true}).waitFor();
+ ticketState="resolved";await page.getByRole("button",{name:"Look up"}).click();await page.getByRole("button",{name:"5 star",exact:true}).click();assert.equal(await page.getByRole("button",{name:"5 star",exact:true}).getAttribute("aria-pressed"),"true");await page.getByRole("button",{name:"Confirm resolution"}).click();await page.getByRole("heading",{name:"Post-incident verification certificate"}).waitFor();
+ await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await page.getByRole("button",{name:"Request quote",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#account")?.textContent.includes("Synthetic Company"));assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
  await page.goto(origin+"/#triage");
  failAI=true;
  await page.getByLabel("Describe your IT issue").fill("Synthetic Outlook failure");

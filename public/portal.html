@@ -11,14 +11,14 @@ let aiDraft=null;try{aiDraft=JSON.parse(sessionStorage.getItem("cpt.aiTriageDraf
 const v=$("#v"),t1=$("#t1"),t2=$("#t2");
 const opt=a=>a.map(x=>h("option",{},x));
 let fieldId=0;const field=(l,el)=>{const id="field-"+(++fieldId);el.id=id;return h("div",{},h("label",{for:id},l),el)};
-function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2);v.replaceChildren(n==1?logForm():trackForm(pre));history.replaceState(null,"",n==1?"#log":"#track")}
+function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2);t1.setAttribute("aria-pressed",String(n===1));t2.setAttribute("aria-pressed",String(n===2));v.replaceChildren(n==1?logForm():trackForm(pre));history.replaceState(null,"",n==1?"#log":"#track")}
 t1.onclick=()=>tab(1);t2.onclick=()=>tab(2);
 
 function logForm(){
   let requestId;try{requestId=sessionStorage.getItem("cpt.ticket.requestId")||crypto.randomUUID();sessionStorage.setItem("cpt.ticket.requestId",requestId)}catch{requestId=crypto.randomUUID()}
   const f={};const mk=(k,l,t="text",req=true)=>field(l,f[k]=h("input",{type:t,required:req,maxlength:140}));
-  f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard (8h)","P1|Critical outage (30 min)","P2|High (2h)","P4|Low (24h)"].map(x=>x.split("|")[1])));
-  const pr={"Standard (8h)":"P3","Critical outage (30 min)":"P1","High (2h)":"P2","Low (24h)":"P4"};
+  f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard","P1|Critical outage","P2|High","P4|Low"].map(x=>x.split("|")[1])));
+  const pr={"Standard":"P3","Critical outage":"P1","High":"P2","Low":"P4"};
   f.description=h("textarea",{rows:5,required:true,maxlength:3000});const out=h("div"),hp=h("input",{class:"hp",name:"website",tabindex:-1,autocomplete:"off","aria-hidden":true});
   const btn=h("button",{class:"btn"},"Submit ticket");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();btn.disabled=true;out.replaceChildren();
@@ -47,9 +47,9 @@ function view(t,id,email){
     t.reopenCount?h("p",{},"Reopened "+t.reopenCount+" time(s)."):null);
   const refresh=async()=>{try{box.replaceWith(view(await api("track","POST",{id,email}),id,email))}catch(x){box.append(msg("err",x.message))}};
   if(t.status==="resolved"){let r=0;const c=h("textarea",{rows:2,placeholder:"Comments (optional)"}),why=h("textarea",{rows:2,placeholder:"What is still not working?"}),o=h("div");
-    box.append(h("h3",{},"Is everything working?"),h("p",{},"Please confirm the fix and rate our service."),stars(n=>r=n),c,
+    box.append(h("h3",{},"Is everything working?"),h("p",{},"Please confirm the fix and rate our service."),stars(n=>r=n),field("Resolution comments (optional)",c),
       h("p",{},h("button",{class:"btn",async onclick(){try{await api("respond","POST",{id,email,action:"confirm",rating:r,comment:c.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Confirm resolution")),
-      h("h3",{},"Still broken?"),why,h("p",{},h("button",{class:"btn bad",async onclick(){try{await api("respond","POST",{id,email,action:"reopen",reason:why.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Reopen ticket")),o)}
+      h("h3",{},"Still broken?"),field("Reason for reopening",why),h("p",{},h("button",{class:"btn bad",async onclick(){try{await api("respond","POST",{id,email,action:"reopen",reason:why.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Reopen ticket")),o)}
   if(t.status==="closed"&&t.csat)box.append(h("div",{class:"card cert"},h("h3",{},"Post-incident verification certificate"),h("p",{},`Ticket ${t.id} was resolved on ${fmt(t.resolvedAt)} and confirmed by ${t.name} on ${fmt(t.csat.at)} with a satisfaction rating of ${t.csat.rating}/5.`),h("p",{},"Recorded by Cassidy Prime IT — customer confirmation record, not an independent certification."),h("button",{class:"btn sec noprint",onclick(){print()}},"Print / save as PDF")));
   box.append(h("h3",{},"Timeline"),h("ul",{class:"tl"},t.timeline.slice().reverse().map(e=>h("li",{},e.text,h("small",{},fmt(e.at)+" · "+e.by)))));
   return box}
