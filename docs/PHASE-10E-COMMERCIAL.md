@@ -16,3 +16,5 @@ SARS currently states standard VAT 15% (https://www.sars.gov.za/tax-rates/other-
 - Privacy notice, PAIA obligations, Information Officer, retention, vendor agreements and cross-border assessment: pending.
 - Consumer-facing terms approved by owner and SA adviser: pending.
 Commercial publication source lock, global API lock and separate AI/payment locks remain in place. Draft text is not authorization. Candidate banners and noindex preserved.
+
+Owner approved the candidate preparation summary. No supplier identity, VAT status, package prices or new contractual terms were provided in that approval; all such items remain unresolved. Commercial publication remains locked.
