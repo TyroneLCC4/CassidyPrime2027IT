@@ -1,3 +1,4 @@
+import {verifyOperatorAuthorization} from "./operator-authorization.mjs";
 import {randomBytes,createHash,createHmac,createCipheriv,createDecipheriv,scrypt as derive,timingSafeEqual} from "node:crypto";
 import {promisify} from "node:util";
 const scrypt=promisify(derive), key="staff/registry-v1", roles=["admin","manager","engineer","commercial"];
@@ -144,4 +145,26 @@ export async function rehearseFinalAdminRecovery(store,b){
  if(ready.length!==1||ready[0].id!==b.id||ready[0].version!==b.expectedVersion)return fail("Final administrator state changed.");
  const a=ready[0];Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+900000,version:a.version+1});delete a.mfa;delete a.pendingMfa;delete a.pendingReplacement;delete a.recoveryApproval;
  s.sessions={};a.lastRecovery={at:new Date().toISOString(),incident:b.incident,approvers:b.approvers,mode:"offline-rehearsal"};return {ok:true,account:view(a),temporary};});
+}
+
+ // Candidate-only signed transaction; production execution remains unconditionally locked.
+export async function executeSignedOperatorRehearsal(store,p,approvals,trust,siteId){
+ if(siteId!=="synthetic-rehearsal"||p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust))return fail("Operator authorization rejected.");
+ const e=email(p.email),name=typeof p.name==="string"?p.name.trim().slice(0,100):"";
+ if(p.kind==="initial-provision"&&(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e)))return fail("Invalid administrator details.");
+ const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
+ return change(store,s=>{
+ if(!verifyOperatorAuthorization(p,approvals,trust))return fail("Authorization expired.");
+ s.operatorNonces??={};if(Object.hasOwn(s.operatorNonces,p.nonce))return fail("Authorization already consumed.");
+ let a;
+ if(p.kind==="initial-provision"){
+ if(Object.keys(s.accounts).length||Object.keys(s.sessions).length||s.bootstrapUsed)return fail("Initial provisioning unavailable.");
+ const id=randomBytes(16).toString("hex");a={id,name,email:e,role:"admin",active:true,mustChange:true,temporaryExpires:Date.now()+900000,version:1,...credentials};s.accounts[id]=a;s.bootstrapUsed=true;
+ }else{
+ const ready=Object.values(s.accounts).filter(x=>x.active&&x.role==="admin"&&!x.mustChange&&x.mfa);
+ if(ready.length!==1||ready[0].id!==p.targetId||ready[0].version!==p.expectedVersion)return fail("Final administrator state changed.");
+ a=ready[0];Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+900000,version:a.version+1});delete a.mfa;delete a.pendingMfa;delete a.pendingReplacement;delete a.recoveryApproval;s.sessions={};
+ }
+ s.operatorNonces[p.nonce]={kind:p.kind,incident:p.incident,at:new Date().toISOString(),approvers:approvals.map(x=>x.id),target:a.id};return {ok:true,account:view(a),temporary};
+ });
 }
