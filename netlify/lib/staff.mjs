@@ -193,7 +193,16 @@ async function signedOperatorTransaction(store,p,approvals,trust,siteId,receiptK
 
  // Read-only synthetic receipt retrieval; never exposed through HTTP.
 export async function retrieveSignedOperatorReceipt(store,p,approvals,trust,siteId,receiptKey){
- if(siteId!=="synthetic-rehearsal"||p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust)||!Buffer.isBuffer(receiptKey)||receiptKey.length!==32)return fail("Receipt authorization rejected.");
+ if(siteId!=="synthetic-rehearsal")return fail("Receipt authorization rejected.");
+ return signedOperatorReceipt(store,p,approvals,trust,siteId,receiptKey);
+}
+export async function retrieveLockedProductionReceipt({store,payload,approvals,trust,siteId,receiptKey}={}){
+ if(!PRODUCTION_OPERATOR_RELEASE_APPROVED)return fail("Production operator execution is not authorized.");
+ if(siteId==="synthetic-rehearsal")return fail("Production receipt prerequisites rejected.");
+ return signedOperatorReceipt(store,payload,approvals,trust,siteId,receiptKey);
+}
+async function signedOperatorReceipt(store,p,approvals,trust,siteId,receiptKey){
+ if(p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust)||!Buffer.isBuffer(receiptKey)||receiptKey.length!==32)return fail("Receipt authorization rejected.");
  const state=await read(store),entry=state.operatorNonces?.[p.nonce],a=state.accounts[entry?.target];
  if(!entry?.receipt||entry.kind!==p.kind||entry.incident!==p.incident||!a?.active||!a.mustChange||a.temporaryExpires<=Date.now()||a.version!==entry.accountVersion||entry.authorizationDigest!==digest(JSON.stringify([p.kind,p.siteId,p.incident,p.targetId??null,p.expectedVersion??null,p.name??null,p.email??null,p.nonce,p.issuedAt,p.expiresAt])))return fail("Receipt unavailable.");
  try{

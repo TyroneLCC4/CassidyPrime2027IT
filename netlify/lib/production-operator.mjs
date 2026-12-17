@@ -1,5 +1,6 @@
 import {inspectProductionTrust} from "./production-trust.mjs";
-import {executeSignedOperatorRehearsal,retrieveSignedOperatorReceipt} from "./staff.mjs";
+import {productionIdentity,productionStore} from "./production-policy.mjs";
+import {executeLockedProductionTransaction,retrieveLockedProductionReceipt,executeSignedOperatorRehearsal,retrieveSignedOperatorReceipt} from "./staff.mjs";
 import {verifyOperatorAuthorization} from "./operator-authorization.mjs";
 // Read-only preflight. Trust manifest and site ID must come from independent custody.
 export function preflightProductionOperator({payload,approvals,manifest,expectedSiteId}){
@@ -12,8 +13,20 @@ export function preflightProductionOperator({payload,approvals,manifest,expected
 }
 // Production operator entry point is deliberately locked in this release candidate.
 // No environment flag or caller-supplied identity can unlock this function.
-export async function executeProductionOperator(){
- return {ok:false,error:"Production operator execution is not authorized."};
+const PRODUCTION_OPERATOR_ENTRY_APPROVED=false;
+export async function executeProductionOperator(args={}){
+ if(!PRODUCTION_OPERATOR_ENTRY_APPROVED)return {ok:false,error:"Production operator execution is not authorized."};
+ return runBoundProductionOperator(args);
+}
+async function runBoundProductionOperator({req,env,open,manifest,payload,approvals,receiptKey,mode="execute"}){
+ if(!productionIdentity(req,env)||!["execute","retrieve"].includes(mode)||!Buffer.isBuffer(receiptKey)||receiptKey.length!==32)return {ok:false,error:"Production operator prerequisites rejected."};
+ const siteId=env.CPIT_PRODUCTION_SITE_ID;
+ const preflight=preflightProductionOperator({payload,approvals,manifest,expectedSiteId:siteId});
+ if(!preflight.ok)return preflight;
+ const trust=Object.fromEntries(manifest.approvers.map(a=>[a.id,a.publicKey]));
+ const store=productionStore(req,env,"staff",open);
+ const operation=mode==="retrieve"?retrieveLockedProductionReceipt:executeLockedProductionTransaction;
+ return operation({store,payload,approvals,trust,siteId,receiptKey});
 }
 
 // Integrated offline rehearsal: production-shaped preflight is deliberately NOT
