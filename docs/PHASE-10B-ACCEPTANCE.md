@@ -24,3 +24,5 @@ CI 50064285534 verified canonical policy 37/37 plus browser journeys. Added offl
 CI 50065632419 verified 38/38 and browser scenarios. Production operator now has a read-only signature preflight bound to an independently supplied manifest and site ID. Successful preflight explicitly does not authorize execution. Actual transaction integration remains disabled and unimplemented for production. Added synthetic preflight tampering tests; CI pending.
 
 CI 50066587190 verified 39/39 and browser journeys. Added integrated offline preflight plus separately signed synthetic transaction and receipt retrieval, with local-only fixture store. This is not production transaction integration; real execution remains disabled. CI pending.
+
+CI 50067116682 verified 40/40 and both browser widths. Added locked production transaction adapter with mandatory receipt key and production-specific receipt AAD namespace. Compile-time lock remains false and no remote store or execution entry is wired. Negative test ensures caller flags cannot bypass lock. Production receipt retrieval, trusted storage binding, actual custody and hosted rehearsal remain outstanding. CI pending.

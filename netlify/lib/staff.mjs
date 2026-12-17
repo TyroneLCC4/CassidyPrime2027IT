@@ -152,7 +152,15 @@ export async function executeSignedOperatorRehearsal(store,p,approvals,trust,sit
  if(siteId!=="synthetic-rehearsal")return fail("Operator authorization rejected.");
  return signedOperatorTransaction(store,p,approvals,trust,siteId,receiptKey);
 }
-// Private transaction core; no production entry point is connected.
+// Candidate production transaction adapter. The compile-time lock is intentional;
+// no environment setting or supplied callback can enable it.
+const PRODUCTION_OPERATOR_RELEASE_APPROVED=false;
+export async function executeLockedProductionTransaction({store,payload,approvals,trust,siteId,receiptKey}={}){
+ if(!PRODUCTION_OPERATOR_RELEASE_APPROVED)return fail("Production operator execution is not authorized.");
+ if(siteId==="synthetic-rehearsal"||!Buffer.isBuffer(receiptKey)||receiptKey.length!==32)return fail("Production transaction prerequisites rejected.");
+ return signedOperatorTransaction(store,payload,approvals,trust,siteId,receiptKey);
+}
+// Private transaction core.
 async function signedOperatorTransaction(store,p,approvals,trust,siteId,receiptKey){
  if(p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust))return fail("Operator authorization rejected.");
  if(receiptKey!==undefined&&(!Buffer.isBuffer(receiptKey)||receiptKey.length!==32))return fail("Invalid rehearsal receipt key.");
@@ -173,7 +181,7 @@ async function signedOperatorTransaction(store,p,approvals,trust,siteId,receiptK
  }
  s.operatorNonces[p.nonce]={kind:p.kind,incident:p.incident,at:new Date().toISOString(),approvers:approvals.map(x=>x.id),target:a.id};if(receiptKey){
  const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",receiptKey,iv);
- cipher.setAAD(Buffer.from("cpit/synthetic/operator-receipt/v1:"+p.nonce));
+ cipher.setAAD(Buffer.from((siteId==="synthetic-rehearsal"?"cpit/synthetic/operator-receipt/v1:":"cpit/production/operator-receipt/v1:"+siteId+":")+p.nonce));
  const ciphertext=Buffer.concat([cipher.update(temporary,"utf8"),cipher.final()]);
  s.operatorNonces[p.nonce].accountVersion=a.version;
  s.operatorNonces[p.nonce].authorizationDigest=digest(JSON.stringify([p.kind,p.siteId,p.incident,p.targetId??null,p.expectedVersion??null,p.name??null,p.email??null,p.nonce,p.issuedAt,p.expiresAt]));
@@ -190,7 +198,7 @@ export async function retrieveSignedOperatorReceipt(store,p,approvals,trust,site
  if(!entry?.receipt||entry.kind!==p.kind||entry.incident!==p.incident||!a?.active||!a.mustChange||a.temporaryExpires<=Date.now()||a.version!==entry.accountVersion||entry.authorizationDigest!==digest(JSON.stringify([p.kind,p.siteId,p.incident,p.targetId??null,p.expectedVersion??null,p.name??null,p.email??null,p.nonce,p.issuedAt,p.expiresAt])))return fail("Receipt unavailable.");
  try{
  const d=createDecipheriv("aes-256-gcm",receiptKey,Buffer.from(entry.receipt.iv,"hex"));
- d.setAAD(Buffer.from("cpit/synthetic/operator-receipt/v1:"+p.nonce));d.setAuthTag(Buffer.from(entry.receipt.tag,"hex"));
+ d.setAAD(Buffer.from((siteId==="synthetic-rehearsal"?"cpit/synthetic/operator-receipt/v1:":"cpit/production/operator-receipt/v1:"+siteId+":")+p.nonce));d.setAuthTag(Buffer.from(entry.receipt.tag,"hex"));
  const temporary=Buffer.concat([d.update(Buffer.from(entry.receipt.ciphertext,"hex")),d.final()]).toString();
  return {ok:true,account:view(a),temporary};
  }catch{return fail("Receipt unavailable.");}
