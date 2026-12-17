@@ -1,0 +1,2 @@
+# Phase 10B acceptance evidence
+32 tests passed at c1dee2c9. Candidate UI now exposes company creation/state, member issue/revoke, AI quotation, verified manual payment confirmation, cancellation and verified monthly cost. Legacy shared login and unsafe fulfilment bypass remain retired. UI browser acceptance pending. Production operator execution and SDK transport verification remain blocked; do not activate. No production changes authorized.
