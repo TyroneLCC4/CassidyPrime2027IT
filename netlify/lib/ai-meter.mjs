@@ -1,23 +1,17 @@
 import * as commercial from "./ai-commercial.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import {inspectAIProductionPolicy,productionAIEnabled} from "./production-ai-policy.mjs";
 import {productionStore} from "./production-policy.mjs";
 // Pilot allowance policy; passes expire at the end of the UTC calendar month.
 export const plans=Object.freeze({payg:{name:"Pay as you use IT",limit:0},session:{name:"AI troubleshooting pass",limit:15},standalone:{name:"AI support subscription",limit:100},essential:{name:"Essential IT",limit:150},professional:{name:"Professional IT",limit:400},managed:{name:"Managed IT",limit:1000}});
 export const freeLimit=5;
 const hash=v=>createHash("sha256").update(v).digest("hex");
-const models={"gpt-6-luna":[0.1,0.5],"gpt-6.1-terra":[1,5],"gpt-6.2-sol":[2,10],"gpt-6.3-astra":[8,40]};
-const int=(v,d,min,max)=>{if(v==null||v==="")return d;const n=Number(v);if(!Number.isSafeInteger(n)||n<min||n>max)throw Error("Invalid AI meter configuration");return n};
-export function policy(){
- const model=process.env.OPENAI_MODEL||"gpt-6.1-terra";
- if(!Object.hasOwn(models,model))throw Error("Unpriced AI model");
- return {model,monthly:int(process.env.AI_MONTHLY_REQUEST_CAP,1000,1,100000),daily:int(process.env.AI_DAILY_REQUEST_CAP,100,1,10000),budget:int(process.env.AI_MONTHLY_BUDGET_CENTS,2000,1,1000000)*10000};
-}
-export function enabled(){return process.env.AI_METERING_ENABLED==="true"}
-export function estimatedMicros(model,payload){
- const rate=models[model];if(!rate)throw Error("Unpriced AI model");
- // Conservative input bytes + framing margin and maximum output; not an exact invoice.
- return Math.ceil((Buffer.byteLength(JSON.stringify(payload),"utf8")+4096)*rate[0]+700*rate[1]);
+export function policy(){return inspectAIProductionPolicy(process.env)}
+export function enabled(){return productionAIEnabled(process.env)}
+export function estimatedMicros(model,payload,p=policy()){
+ if(model!==p.model)throw Error("Unpriced AI model");
+ return Math.ceil((Buffer.byteLength(JSON.stringify(payload),"utf8")+4096)*p.input+700*p.output);
 }
 export function storeFor(req){return productionStore(req,process.env,"ai",getStore);}
 
@@ -67,6 +61,8 @@ async function change(store,key,mutate){
  throw Error("Meter busy");
 }
 export async function reserve(store,account,micros,now=new Date(),p=policy()){
+ if(!Number.isSafeInteger(micros)||micros<1||!Number.isSafeInteger(account?.limit)||account.limit<0||typeof account.key!=="string"||!account.key||!Number.isSafeInteger(p.budget)||p.budget<1)throw Error("Invalid reservation");
+ const reservationId=randomBytes(16).toString("hex");
  if(account.periodKey&&account.periodKey!==month(now))return {ok:false,code:"AI_ALLOWANCE",remaining:0};
  if(account.pass&&!(Date.parse(account.pass.expires)>now.getTime()))return {ok:false,code:"AI_ALLOWANCE",remaining:0};
  const key="month/"+month(now),d=day(now);
@@ -81,21 +77,22 @@ export async function reserve(store,account,micros,now=new Date(),p=policy()){
   burst.n++;s.bursts[network]=burst;
   for(const [k,v] of Object.entries(s.bursts))if(ms-v.start>=15*60e3)delete s.bursts[k];
   s.attempts++;s.reserved+=micros;s.days[d]=(s.days[d]||0)+1;s.accounts[account.key]=used+1;
-  return {ok:true,remaining:account.limit-used-1,key,accountKey:account.key};
+  s.reservations??={};s.reservations[reservationId]={accountKey:account.key,restored:false,usageRecorded:false};
+  return {ok:true,remaining:account.limit-used-1,key,accountKey:account.key,reservationId};
  });
 }
 export async function releaseAllowance(store,reservation){
  // Preserve global capacity reservation on uncertain provider failures.
- await change(store,reservation.key,s=>{s.accounts[reservation.accountKey]=Math.max(0,(s.accounts[reservation.accountKey]||0)-1);return {ok:true}});
+ await change(store,reservation.key,s=>{const r=s.reservations?.[reservation.reservationId];if(!r||r.accountKey!==reservation.accountKey)return {ok:false};if(!r.restored){s.accounts[r.accountKey]=Math.max(0,(s.accounts[r.accountKey]||0)-1);r.restored=true}return {ok:true}});
 }
 export async function status(store,a,now=new Date()){
  const s=await read(store,"month/"+month(now))||initial();
  return {name:a.name,limit:a.limit,remaining:Math.max(0,a.limit-(s.accounts[a.key]||0)),period:a.pass||a.company?"this UTC calendar month":"today (UTC)",expires:a.pass?.expires||a.member?.expires||null};
 }
-export async function recordProviderUsage(store,reservation,model,usage){
- const input=usage?.input_tokens,output=usage?.output_tokens,rate=models[model];
- if(!rate||!Number.isSafeInteger(input)||!Number.isSafeInteger(output)||input<0||output<0||input>10000000||output>10000000)return;
- await change(store,reservation.key,s=>{s.providerUsage ||= {responses:0,inputTokens:0,outputTokens:0,estimatedMicros:0};const v=s.providerUsage;v.responses++;v.inputTokens+=input;v.outputTokens+=output;v.estimatedMicros+=Math.ceil(input*rate[0]+output*rate[1]);return {ok:true}});
+export async function recordProviderUsage(store,reservation,model,usage,p=policy()){
+ const input=usage?.input_tokens,output=usage?.output_tokens;
+ if(model!==p.model||!Number.isSafeInteger(input)||!Number.isSafeInteger(output)||input<0||output<0||input>10000000||output>10000000)return;
+ await change(store,reservation.key,s=>{const r=s.reservations?.[reservation.reservationId];if(!r||r.accountKey!==reservation.accountKey)return {ok:false};if(r.usageRecorded)return {ok:true};r.usageRecorded=true;s.providerUsage ||= {responses:0,inputTokens:0,outputTokens:0,estimatedMicros:0};const v=s.providerUsage;v.responses++;v.inputTokens+=input;v.outputTokens+=output;v.estimatedMicros+=Math.ceil(input*p.input+output*p.output);return {ok:true}});
 }
 export async function report(store,now=new Date()){
  const s=await read(store,"month/"+month(now))||initial(),p=policy();

@@ -41,3 +41,11 @@ test("installed SDK and staff provisioning integrate against stateful isolated t
  assert.equal(saved.data.bootstrapUsed,true);
  assert.equal((await provisionInitialAdmin(store,{name:"Other",email:"other@example.test"})).ok,false);
 });
+
+test("production AI metering applies approved policy and idempotent allowance and usage under concurrent retries",async()=>{
+ const {inspectAIProductionPolicy,productionAIEnabled}=await import("../netlify/lib/production-ai-policy.mjs"),meter=await import("../netlify/lib/ai-meter.mjs"),env={OPENAI_MODEL:"synthetic-model",AI_MONTHLY_REQUEST_CAP:"10",AI_DAILY_REQUEST_CAP:"5",AI_MONTHLY_BUDGET_CENTS:"2000",CPIT_AI_INPUT_MICROS_PER_MILLION:"1000000",CPIT_AI_OUTPUT_MICROS_PER_MILLION:"5000000",CPIT_AI_PRICE_REVIEW_DATE:"2026-12-17",AI_METERING_ENABLED:"true"},p=inspectAIProductionPolicy(env);
+ assert.equal(productionAIEnabled(env),false);assert.throws(()=>inspectAIProductionPolicy({...env,AI_MONTHLY_BUDGET_CENTS:"2001"}));assert.throws(()=>inspectAIProductionPolicy({...env,OPENAI_MODEL:""}));
+ let record=null,seq=0;const store={async getWithMetadata(){return structuredClone(record)},async get(){return structuredClone(record?.data??null)},async set(_,v,o){if(record?o.onlyIfMatch!==record.etag:!o.onlyIfNew)return {modified:false};record={data:JSON.parse(v),etag:String(++seq)};return {modified:true}}};
+ const a={key:"synthetic",network:"synthetic",limit:2,name:"Synthetic"},now=new Date("2026-12-17T00:00:00Z"),r=await meter.reserve(store,a,100,now,p),second=await meter.reserve(store,a,100,now,p);assert.equal(r.ok,true);assert.equal(second.ok,true);assert.equal((await meter.reserve(store,a,100,now,p)).ok,false);
+ await Promise.all([meter.releaseAllowance(store,r),meter.releaseAllowance(store,r)]);assert.equal((await meter.status(store,a,now)).remaining,1);assert.equal(record.data.reserved,200);await Promise.all([meter.recordProviderUsage(store,second,p.model,{input_tokens:10,output_tokens:2},p),meter.recordProviderUsage(store,second,p.model,{input_tokens:10,output_tokens:2},p)]);assert.equal(record.data.providerUsage.responses,1);assert.equal(record.data.providerUsage.estimatedMicros,20);await assert.rejects(meter.reserve(store,a,-1,now,p));
+});
