@@ -1,4 +1,7 @@
-# Phase 10C candidate acceptance — pending final CI
+# Phase 10C candidate acceptance — synthetic verification passed
 Verified initial baseline 489ac7927920f9c5ac42c1390ea0466f3522167a, GitHub Actions 50085600853: 44 regression + 3 SDK tests, zero known dependency vulnerabilities, Chromium 375/1440 passed.
-New scope: bounded paginated strong-read capture, duplicate/missing/changed record detection, legacy ticket/CRM/audit diagnostics, encrypted synthetic CLI and rollback runbook. New CI pending.
+New scope: bounded paginated strong-read capture, duplicate/missing/changed record detection, legacy ticket/CRM/audit diagnostics, encrypted synthetic CLI and rollback runbook. Consolidated code baseline 98636dc9b2be0590549c28bdd4c8f14f872037e0, CI 50088366381: 47 regression + 3 SDK tests passed, zero known dependency vulnerabilities and Chromium 375/1440 passed. Production main observed at 77fe41e24d73b10c781ce6900dc957693218376a.
 No production records accessed. Source identity in a synthetic envelope is not proof of real data provenance. Production token scope, verified quiescence, actual backup, encrypted offsite custody, hosted restore, full application compatibility and measured RPO/RTO remain outstanding. Phase 10B security gates remain mandatory. No full production sign-off or deployment authorization.
+
+## Disposition
+Offline candidate acceptance passed for tested scenarios. Full production sign-off withheld. Before release, authorize and verify read-only production capture, externally enforced write quiescence, encrypted offsite storage and independent key custody, isolated hosted restore and full application recovery, measured recovery objectives, and outstanding Phase 10B security controls. No production access or mutation took place. Phase 10D candidate-only preparation may proceed without live service activation or new spending.
