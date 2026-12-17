@@ -1,14 +1,10 @@
-// Adapter consumes Netlify's paginated list iterator. No network access on import.
+// Bounded memory, independent of provider page ordering. Full scan per batch.
 export function netlifyTicketPage(store){
  return async cursor=>{
- let previous=null;
+ const selected=new Set();
  for await(const page of store.list({prefix:"CPT-",paginate:true})){
- const keys=page.blobs.map(b=>b.key).sort();
- if(keys.length===0)continue;
- const remaining=keys.filter(k=>cursor===null||k>cursor);
- if(remaining.length){const batch=remaining.slice(0,100);return {keys:batch,next:batch.at(-1)};}
- previous=keys.at(-1);
+ for(const b of page.blobs){const k=b.key;if(typeof k!=="string"||!k.startsWith("CPT-")||(cursor!==null&&k<=cursor))continue;selected.add(k);if(selected.size>100){const largest=[...selected].sort().at(-1);selected.delete(largest);}}
  }
- return {keys:[],next:null};
+ const keys=[...selected].sort();return {keys,next:keys.at(-1)??null};
  };
 }

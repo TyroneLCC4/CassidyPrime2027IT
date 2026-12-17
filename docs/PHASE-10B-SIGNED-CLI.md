@@ -1,0 +1,2 @@
+# Signed offline operator rehearsal
+Use dedicated synthetic encrypted staff fixture, signed request and independently maintained public-key file. CLI writes new encrypted output only, no remote storage. Output contains temporary credential: restrict access. Never import into production. Reconciliation now scans all provider pages per batch with bounded memory; cost increases with store size. Actual SDK transport integration, CLI end-to-end test, production trust enrollment and execution remain outstanding.
