@@ -149,7 +149,12 @@ export async function rehearseFinalAdminRecovery(store,b){
 
  // Candidate-only signed transaction; production execution remains unconditionally locked.
 export async function executeSignedOperatorRehearsal(store,p,approvals,trust,siteId,receiptKey){
- if(siteId!=="synthetic-rehearsal"||p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust))return fail("Operator authorization rejected.");
+ if(siteId!=="synthetic-rehearsal")return fail("Operator authorization rejected.");
+ return signedOperatorTransaction(store,p,approvals,trust,siteId,receiptKey);
+}
+// Private transaction core; no production entry point is connected.
+async function signedOperatorTransaction(store,p,approvals,trust,siteId,receiptKey){
+ if(p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust))return fail("Operator authorization rejected.");
  if(receiptKey!==undefined&&(!Buffer.isBuffer(receiptKey)||receiptKey.length!==32))return fail("Invalid rehearsal receipt key.");
  const e=email(p.email),name=typeof p.name==="string"?p.name.trim().slice(0,100):"";
  if(p.kind==="initial-provision"&&(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e)))return fail("Invalid administrator details.");
