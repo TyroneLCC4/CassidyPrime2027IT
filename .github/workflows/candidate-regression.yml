@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/sandbox-regression.test.mjs
+      - run: node --test tests/sandbox-regression.test.mjs tests/production-backup.test.mjs
       - run: |
           for file in netlify/lib/*.mjs netlify/functions/*.mjs scripts/*.mjs; do node --check "$file" || exit 1; done
           for file in public/*.js; do node --input-type=module --check < "$file" || exit 1; done
