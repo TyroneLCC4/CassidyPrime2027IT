@@ -36,7 +36,7 @@ function trackForm(pre={}){
   const id=h("input",{required:true,placeholder:"CPT-2026-0123456789ABCDEF1234",value:pre.id||""}),em=h("input",{type:"email",required:true,value:pre.email||""}),out=h("div");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();out.replaceChildren();try{out.replaceChildren(view(await api("track","POST",{id:id.value,email:em.value}),id.value,em.value))}catch(x){out.replaceChildren(msg("err",x.message))}}},
     h("h2",{},"Track a ticket"),h("div",{class:"fg"},field("Ticket ID",id),field("Email used on the ticket",em)),h("button",{class:"btn"},"Look up"));
-  const w=h("div",{},form,out);if(pre.id)form.requestSubmit();return w}
+  const w=h("div",{},form,out);if(pre.id)queueMicrotask(()=>{if(form.isConnected)form.requestSubmit()});return w}
 
 const BAN={new:["Queued for triage","#06b6d4"],in_progress:["Engineer working on it","#f59e0b"],resolved:["Successfully resolved","#10b981"],reopened:["Reopened and re-dispatched","#ef4444"],closed:["Resolution confirmed and verified","#10b981"]};
 function view(t,id,email){

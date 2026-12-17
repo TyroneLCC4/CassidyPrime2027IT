@@ -1,4 +1,4 @@
-import {chromium} from "playwright";
+import {chromium,firefox,webkit} from "playwright";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
@@ -14,8 +14,9 @@ await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const origin="http://127.0.0.1:"+server.address().port;
 let browser;
 try{
- browser=await chromium.launch({headless:true});
- for(const width of [320,375,768,1024,1440]){
+ const engines={chromium,firefox,webkit},engine=process.env.CPIT_BROWSER||"chromium";if(!Object.hasOwn(engines,engine))throw Error("Unknown browser");
+ browser=await engines[engine].launch({headless:true});
+ for(const width of engine==="chromium"?[320,375,768,1024,1440]:[375,1440]){
  const page=await browser.newPage({viewport:{width,height:900}}),errors=[],requests=[];
  let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[];
  const ticketId="CPT-2026-0123456789ABCDEF1234",stamp="2026-12-17T10:00:00Z";
@@ -77,7 +78,7 @@ try{
  await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("heading",{name:"Ticket logged: "+ticketId}).waitFor();assert.equal(ticketAttempts[0].requestId,ticketAttempts[1].requestId);
  ticketState="resolved";await page.getByRole("button",{name:"Track this ticket"}).click();await page.getByRole("heading",{name:"Is everything working?"}).waitFor();await page.getByLabel("Reason for reopening").fill("Synthetic issue remains");await page.getByRole("button",{name:"Reopen ticket"}).click();await page.getByText("Reopened and re-dispatched",{exact:true}).waitFor();
  ticketState="resolved";await page.getByRole("button",{name:"Look up"}).click();await page.getByRole("button",{name:"5 star",exact:true}).click();assert.equal(await page.getByRole("button",{name:"5 star",exact:true}).getAttribute("aria-pressed"),"true");await page.getByRole("button",{name:"Confirm resolution"}).click();await page.getByRole("heading",{name:"Post-incident verification certificate"}).waitFor();
- await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await page.getByRole("button",{name:"Request quote",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#account")?.textContent.includes("Synthetic Company"));assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
+ await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/account/request"&&r.ok()),page.getByRole("button",{name:"Request quote",exact:true}).click()]);await page.getByRole("button",{name:"Request quote",exact:true}).waitFor();assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
  await page.goto(origin+"/#triage");
  failAI=true;
  await page.getByLabel("Describe your IT issue").fill("Synthetic Outlook failure");
@@ -106,6 +107,6 @@ try{
  assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  await page.close();
- console.log("Synthetic browser smoke passed at width "+width);
+ console.log("Synthetic browser smoke passed at width "+width+" ("+engine+")");
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
