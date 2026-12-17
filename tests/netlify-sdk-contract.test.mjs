@@ -8,3 +8,11 @@ test("installed Netlify SDK exposes required storage interface without network a
  for(const method of ["get","getWithMetadata","set","list"])assert.equal(typeof store[method],"function");
  assert.equal(typeof netlifyTicketPage(store),"function");
 });
+
+test("installed SDK conditional writes use isolated mocked transport",async()=>{
+ const requests=[];let status=200;
+ const fetch=async(input,init)=>{const req=new Request(input,init);requests.push({method:req.method,headers:req.headers,url:req.url});return new Response(null,{status,headers:{etag:'"synthetic-v1"'}})};
+ const store=getStore({name:"synthetic-contract",siteID:"00000000-0000-4000-8000-000000000000",token:"synthetic-not-a-real-token",consistency:"strong",fetch});
+ const first=await store.set("fixture","{}",{onlyIfNew:true});assert.equal(first.modified,true);assert.equal(requests.at(-1).headers.get("if-none-match"),"*");
+ status=412;const second=await store.set("fixture","{}",{onlyIfMatch:'"synthetic-v1"'});assert.equal(second.modified,false);assert.equal(requests.at(-1).headers.get("if-match"),'"synthetic-v1"');
+});
