@@ -16,3 +16,26 @@ test("installed SDK conditional writes use isolated mocked transport",async()=>{
  const first=await store.set("fixture","{}",{onlyIfNew:true});assert.equal(first.modified,true);assert.equal(requests.find(r=>r.headers.get("if-none-match")==="*")?.headers.get("if-none-match"),"*");
  status=412;const second=await store.set("fixture","{}",{onlyIfMatch:'"synthetic-v1"'});assert.equal(second.modified,false);assert.equal(requests.find(r=>r.headers.has("if-match"))?.headers.get("if-match"),'"synthetic-v1"');
 });
+
+test("installed SDK and staff provisioning integrate against stateful isolated transport",async()=>{
+ const {provisionInitialAdmin}=await import("../netlify/lib/staff.mjs");
+ let record=null,version=0;
+ const fetch=async(input,init)=>{
+  const req=new Request(input,init);
+  if(req.url==="https://synthetic.invalid/upload"){
+   if(req.headers.get("if-none-match")==="*"&&record)return new Response(null,{status:412});
+   if(req.headers.has("if-match")&&req.headers.get("if-match")!==record?.etag)return new Response(null,{status:412});
+   record={body:await req.text(),etag:'"'+(++version)+'"'};
+   return new Response(null,{status:200,headers:{etag:record.etag}});
+  }
+  if(req.method==="GET")return record?new Response(record.body,{headers:{etag:record.etag,"content-type":"application/json"}}):new Response(null,{status:404});
+  return Response.json({url:"https://synthetic.invalid/upload"});
+ };
+ const store=getStore({name:"synthetic-contract",siteID:"00000000-0000-4000-8000-000000000000",token:"synthetic-not-a-real-token",consistency:"strong",fetch});
+ const results=await Promise.all([1,2].map(()=>provisionInitialAdmin(store,{name:"Synthetic",email:"admin@example.test"})));
+ assert.equal(results.filter(r=>r.ok).length,1);
+ const saved=await store.getWithMetadata("staff/registry-v1",{type:"json",consistency:"strong"});
+ assert.equal(Object.keys(saved.data.accounts).length,1);
+ assert.equal(saved.data.bootstrapUsed,true);
+ assert.equal((await provisionInitialAdmin(store,{name:"Other",email:"other@example.test"})).ok,false);
+});

@@ -1,2 +1,4 @@
 # Phase 10B acceptance record
 Verified 36/36 automated tests and zero known dependency vulnerabilities at f17fa9d6, CI 50038000258. SDK conditional-write transport is mocked, not a live integration. Production operator entry remains unconditionally locked. Added strict signed authorization field and signature validation; CI pending. Real isolated storage rehearsal, production execution utility and browser acceptance remain outstanding. No production activation.
+
+Cost-controlled acceptance: use existing CI and synthetic stateful SDK transport; no additional Netlify project, live AI or payments. Hosted storage verification remains a separate release gate. Latest verified baseline 06fa3439: 36/36, CI 50041357185. Stateful integration test added; verification pending.
