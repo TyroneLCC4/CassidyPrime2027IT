@@ -22,3 +22,5 @@ CI 50060437201 verified 37/37 and both browser widths. Owner explicitly confirme
 CI 50064285534 verified canonical policy 37/37 plus browser journeys. Added offline production trust manifest validator and custody runbook, with negative tests. Actual custodian identities, independently verified fingerprints and production integration remain outstanding; validator never activates execution. CI pending.
 
 CI 50065632419 verified 38/38 and browser scenarios. Production operator now has a read-only signature preflight bound to an independently supplied manifest and site ID. Successful preflight explicitly does not authorize execution. Actual transaction integration remains disabled and unimplemented for production. Added synthetic preflight tampering tests; CI pending.
+
+CI 50066587190 verified 39/39 and browser journeys. Added integrated offline preflight plus separately signed synthetic transaction and receipt retrieval, with local-only fixture store. This is not production transaction integration; real execution remains disabled. CI pending.
