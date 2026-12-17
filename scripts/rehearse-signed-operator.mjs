@@ -8,7 +8,7 @@ const k=Buffer.from(key,"hex"),{payload,approvals}=JSON.parse(await readFile(req
 if(records.some(r=>r.key!=="staff/registry-v1")||records.length>1)throw Error("Require dedicated synthetic staff fixture");
 let record=records.length?{data:structuredClone(records[0].data),etag:"1"}:null,seq=1;
 const store={get:async()=>structuredClone(record?.data??null),getWithMetadata:async()=>structuredClone(record),set:async(_,v,o)=>{if(record?o.onlyIfMatch!==record.etag:!o.onlyIfNew)return {modified:false};record={data:JSON.parse(v),etag:String(++seq)};return {modified:true}}};
-const r=await executeSignedOperatorRehearsal(store,payload,approvals,trust,"synthetic-rehearsal");
+const r=await executeSignedOperatorRehearsal(store,payload,approvals,trust,"synthetic-rehearsal",k);
 if(!r.ok)throw Error(r.error);
 await writeFile(output,JSON.stringify(encryptSnapshot([{key:"staff/registry-v1",data:record.data},{key:"operator/temporary",data:{temporary:r.temporary}}],k)),{flag:"wx",mode:0o600});
 console.log("Signed synthetic transaction completed. Production remains locked.");

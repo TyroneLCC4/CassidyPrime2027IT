@@ -148,8 +148,9 @@ export async function rehearseFinalAdminRecovery(store,b){
 }
 
  // Candidate-only signed transaction; production execution remains unconditionally locked.
-export async function executeSignedOperatorRehearsal(store,p,approvals,trust,siteId){
+export async function executeSignedOperatorRehearsal(store,p,approvals,trust,siteId,receiptKey){
  if(siteId!=="synthetic-rehearsal"||p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust))return fail("Operator authorization rejected.");
+ if(receiptKey!==undefined&&(!Buffer.isBuffer(receiptKey)||receiptKey.length!==32))return fail("Invalid rehearsal receipt key.");
  const e=email(p.email),name=typeof p.name==="string"?p.name.trim().slice(0,100):"";
  if(p.kind==="initial-provision"&&(!name||e.length>120||!/^\S+@\S+\.\S+$/.test(e)))return fail("Invalid administrator details.");
  const temporary=randomBytes(24).toString("base64url"),credentials=await password(temporary);
@@ -165,6 +166,12 @@ export async function executeSignedOperatorRehearsal(store,p,approvals,trust,sit
  if(ready.length!==1||ready[0].id!==p.targetId||ready[0].version!==p.expectedVersion)return fail("Final administrator state changed.");
  a=ready[0];Object.assign(a,credentials,{mustChange:true,temporaryExpires:Date.now()+900000,version:a.version+1});delete a.mfa;delete a.pendingMfa;delete a.pendingReplacement;delete a.recoveryApproval;s.sessions={};
  }
- s.operatorNonces[p.nonce]={kind:p.kind,incident:p.incident,at:new Date().toISOString(),approvers:approvals.map(x=>x.id),target:a.id};return {ok:true,account:view(a),temporary};
+ s.operatorNonces[p.nonce]={kind:p.kind,incident:p.incident,at:new Date().toISOString(),approvers:approvals.map(x=>x.id),target:a.id};if(receiptKey){
+ const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",receiptKey,iv);
+ cipher.setAAD(Buffer.from("cpit/synthetic/operator-receipt/v1:"+p.nonce));
+ const ciphertext=Buffer.concat([cipher.update(temporary,"utf8"),cipher.final()]);
+ s.operatorNonces[p.nonce].receipt={iv:iv.toString("hex"),tag:cipher.getAuthTag().toString("hex"),ciphertext:ciphertext.toString("hex")};
+ }
+ return {ok:true,account:view(a),temporary};
  });
 }
