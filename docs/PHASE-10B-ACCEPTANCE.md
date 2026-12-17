@@ -1,2 +1,2 @@
 # Phase 10B acceptance record
-32 tests passed at c1dee2c9; commercial UI commit 8a8842a7 CI successful. Added executable CLI subprocess regression for encrypted provisioning, credential redaction, input preservation and output overwrite refusal. New CI pending. Production operator adapter remains unimplemented, actual Netlify SDK transport and browser acceptance outstanding. Do not activate or mark complete.
+33 regression tests and dependency audit passed at 9132af91 (run 50029086262). Added installed SDK interface smoke test using fake credentials, no remote operations. This is not transport/CAS verification. Production operator execution, isolated transport tests and browser acceptance remain open. Production activation prohibited.
