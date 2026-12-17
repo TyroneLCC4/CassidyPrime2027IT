@@ -22,13 +22,15 @@ test("installed SDK and staff provisioning integrate against stateful isolated t
  let record=null,version=0;
  const fetch=async(input,init)=>{
   const req=new Request(input,init);
+  if(req.url==="https://synthetic.invalid/read")return record?new Response(record.body,{headers:{etag:record.etag,"content-type":"application/json"}}):new Response(null,{status:404});
   if(req.url==="https://synthetic.invalid/upload"){
+   const body=await req.text();
    if(req.headers.get("if-none-match")==="*"&&record)return new Response(null,{status:412});
    if(req.headers.has("if-match")&&req.headers.get("if-match")!==record?.etag)return new Response(null,{status:412});
-   record={body:await req.text(),etag:'"'+(++version)+'"'};
+   record={body,etag:'"'+(++version)+'"'};
    return new Response(null,{status:200,headers:{etag:record.etag}});
   }
-  if(req.method==="GET")return record?new Response(record.body,{headers:{etag:record.etag,"content-type":"application/json"}}):new Response(null,{status:404});
+  if(req.method==="GET")return Response.json({url:"https://synthetic.invalid/read"});
   return Response.json({url:"https://synthetic.invalid/upload"});
  };
  const store=getStore({name:"synthetic-contract",siteID:"00000000-0000-4000-8000-000000000000",token:"synthetic-not-a-real-token",consistency:"strong",fetch});
