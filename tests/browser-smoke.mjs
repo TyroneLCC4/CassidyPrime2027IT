@@ -33,6 +33,8 @@ try{
  assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
  await page.goto(origin+"/portal.html");
  await page.getByRole("heading",{name:"Client support"}).waitFor();
+ await page.getByRole("link",{name:"Start AI support",exact:true}).waitFor();
+ assert.equal(await page.getByRole("link",{name:"Start AI support",exact:true}).getAttribute("href"),"/#triage");
  await page.getByRole("button",{name:"Track a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#track");
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();

@@ -8,3 +8,5 @@ Verified stateful synthetic SDK integration: 37/37 at 497e606c, CI 50046493933. 
 Encrypted receipt verified at 7151db66, CI 50047472727, 37/37. Added read-only synthetic receipt retrieval with signature, request digest, account version, expiration and encryption key checks. CI pending; production remains locked.
 
 CI 50047978290 verified 37/37 at 70cb06fe. Offline synthetic CLI now supports retrieve mode from registry-only encrypted snapshot, using original signed request and trust keys; output must be a new encrypted file. Subprocess recovery test checks identical registry and credential, no plaintext stdout. This is not a production utility. CI pending.
+
+Offline CLI recovery passed 37/37 in CI 50049594979. Browser job 50050170924 failed before browser execution because pinned Playwright does not support ubuntu26.04-x64. Pin browser runner to ubuntu-24.04 and add AI support entry link assertion. Browser verification pending.
