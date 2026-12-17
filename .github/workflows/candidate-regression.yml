@@ -28,4 +28,8 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=moderate
+      - name: Inspect installed SDK write protocol
+        run: |
+          sed -n '170,310p' node_modules/@netlify/blobs/dist/main.js
+          grep -n -E 'onlyIfNew|onlyIfMatch|signedURL|signedUrl|uploadURL|uploadUrl|presigned' node_modules/@netlify/blobs/dist/*.js || true
       - run: node --test tests/netlify-sdk-contract.test.mjs
