@@ -2,6 +2,9 @@ import {chromium,firefox,webkit} from "playwright";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url),axePath=require.resolve("axe-core/axe.min.js");
+const auditFailures=[];
 import {resolve,extname} from "node:path";
 const root=resolve("public"),server=createServer(async(req,res)=>{
  try{const path=resolve(root,"."+new URL(req.url,"http://localhost").pathname.replace(/^\/$/,"/index.html"));
@@ -17,7 +20,9 @@ try{
  const engines={chromium,firefox,webkit},engine=process.env.CPIT_BROWSER||"chromium";if(!Object.hasOwn(engines,engine))throw Error("Unknown browser");
  browser=await engines[engine].launch({headless:true});
  for(const width of engine==="chromium"?[320,375,768,1024,1440]:[375,1440]){
- const page=await browser.newPage({viewport:{width,height:900}}),errors=[],requests=[];
+ const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce"}),errors=[],requests=[];
+ async function audit(state){if(engine!=="chromium"||![375,1440].includes(width))return;await page.addScriptTag({path:axePath});const result=await page.evaluate(async()=>{const r=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)})),incomplete:r.incomplete.map(v=>v.id)}});console.log("Accessibility "+state+" "+width+" "+JSON.stringify(result));for(const v of result.violations) auditFailures.push({state,width,id:v.id,impact:v.impact,targets:v.targets});}
+ async function measure(state){if(engine!=="chromium"||![375,1440].includes(width))return;const m=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return {domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),loadMs:Math.round(n?.loadEventEnd||0),decodedHtmlBytes:n?.decodedBodySize||0,viewport:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,resources:performance.getEntriesByType("resource").length}});console.log("Local performance "+state+" "+width+" "+JSON.stringify(m));if(m.decodedHtmlBytes>350000)throw Error("HTML exceeds candidate 350 KB budget: "+state);if(m.scrollWidth>m.viewport+2)auditFailures.push({state,width,id:"horizontal-overflow",impact:"layout",targets:[m.scrollWidth,m.viewport]});}
  let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[];
  const ticketId="CPT-2026-0123456789ABCDEF1234",stamp="2026-12-17T10:00:00Z";
  page.on("pageerror",e=>errors.push(e.message));
@@ -44,24 +49,25 @@ try{
  return route.continue();
  });
  await page.goto(origin+"/staff.html");
- await page.getByRole("heading",{name:"Individual staff sign in"}).waitFor();
+ await page.getByRole("heading",{name:"Individual staff sign in"}).waitFor();await audit("staff-sign-in");await measure("staff-sign-in");
  await page.getByLabel("Email",{exact:true}).fill("synthetic@example.test");
  await page.getByLabel("Password",{exact:true}).fill("synthetic-password");
  await page.getByRole("button",{name:"Sign in",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Synthetic access denied"}).waitFor();
  assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
  await page.goto(origin+"/portal.html");
- await page.getByRole("heading",{name:"Client support"}).waitFor();
+ await page.getByRole("heading",{name:"Client support"}).waitFor();await audit("portal-log");await measure("portal-log");
  await page.getByRole("link",{name:"Start AI support",exact:true}).waitFor();
  assert.equal(await page.getByRole("link",{name:"Start AI support",exact:true}).getAttribute("href"),"/#triage");
  await page.getByRole("button",{name:"Track a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#track");
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#log");
- await page.goto(origin+"/");
+ await page.goto(origin+"/");await audit("homepage");await measure("homepage");
+ await page.keyboard.press("Tab");assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),"Skip to main content");await page.keyboard.press("Enter");assert.equal(await page.evaluate(()=>document.activeElement?.id),"top");
  const menu=page.locator("#menuToggle");if(await menu.isVisible()){await menu.click();assert.equal(await menu.getAttribute("aria-expanded"),"true");await page.keyboard.press("Escape");assert.equal(await menu.getAttribute("aria-expanded"),"false");assert.equal(await menu.evaluate(e=>document.activeElement===e),true)}
  assert.equal(await page.locator("meta[name=robots]").getAttribute("content"),"noindex, nofollow, noarchive");
- await page.getByRole("link",{name:"Candidate disclosures",exact:true}).click();await page.getByRole("heading",{name:"Candidate data and service disclosures"}).waitFor();
+ await page.getByRole("link",{name:"Candidate disclosures",exact:true}).click();await page.getByRole("heading",{name:"Candidate data and service disclosures"}).waitFor();await audit("disclosures");await measure("disclosures");
  await page.goto(origin+"/#triage");
  await page.getByLabel("Describe your IT issue").fill("Synthetic Wi-Fi issue");
  await page.locator("#triageSend").click();
@@ -76,9 +82,9 @@ try{
  await page.getByLabel("Your name").fill("Synthetic Customer");await page.getByLabel("Email",{exact:true}).fill("synthetic@example.test");
  await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("alert").filter({hasText:"Synthetic temporary failure"}).waitFor();
  await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("heading",{name:"Ticket logged: "+ticketId}).waitFor();assert.equal(ticketAttempts[0].requestId,ticketAttempts[1].requestId);
- ticketState="resolved";await page.getByRole("button",{name:"Track this ticket"}).click();await page.getByRole("heading",{name:"Is everything working?"}).waitFor();await page.getByLabel("Reason for reopening").fill("Synthetic issue remains");await page.getByRole("button",{name:"Reopen ticket"}).click();await page.getByText("Reopened and re-dispatched",{exact:true}).waitFor();
+ ticketState="resolved";await page.getByRole("button",{name:"Track this ticket"}).click();await page.getByRole("heading",{name:"Is everything working?"}).waitFor();await audit("ticket-resolved");await page.getByLabel("Reason for reopening").fill("Synthetic issue remains");await page.getByRole("button",{name:"Reopen ticket"}).click();await page.getByText("Reopened and re-dispatched",{exact:true}).waitFor();
  ticketState="resolved";await page.getByRole("button",{name:"Look up"}).click();await page.getByRole("button",{name:"5 star",exact:true}).click();assert.equal(await page.getByRole("button",{name:"5 star",exact:true}).getAttribute("aria-pressed"),"true");await page.getByRole("button",{name:"Confirm resolution"}).click();await page.getByRole("heading",{name:"Post-incident verification certificate"}).waitFor();
- await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/account/request"&&r.ok()),page.getByRole("button",{name:"Request quote",exact:true}).click()]);await page.getByRole("button",{name:"Request quote",exact:true}).waitFor();assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
+ await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").waitFor();await audit("account-sign-in");await measure("account-sign-in");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await audit("account-billing");await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/account/request"&&r.ok()),page.getByRole("button",{name:"Request quote",exact:true}).click()]);await page.getByRole("button",{name:"Request quote",exact:true}).waitFor();assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
  await page.goto(origin+"/#triage");
  failAI=true;
  await page.getByLabel("Describe your IT issue").fill("Synthetic Outlook failure");
@@ -91,7 +97,7 @@ try{
  assert.match(await page.locator("textarea").inputValue(),/AI unavailable; not diagnosed/);
  staffAccount={id:"synthetic-engineer",name:"Synthetic Engineer",role:"engineer",mustChange:false,mfaEnabled:true};
  await page.goto(origin+"/staff.html");
- await page.getByRole("heading",{name:"Management overview"}).waitFor();
+ await page.getByRole("heading",{name:"Management overview"}).waitFor();await audit("engineer-overview");
  await page.getByRole("button",{name:"Support tickets",exact:true}).waitFor();
  assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
  assert.equal(await page.getByRole("button",{name:"Commercial & finance",exact:true}).count(),0);
@@ -109,4 +115,5 @@ try{
  await page.close();
  console.log("Synthetic browser smoke passed at width "+width+" ("+engine+")");
  }
+if(auditFailures.length){console.error("Candidate accessibility/layout findings: "+JSON.stringify(auditFailures));throw Error("Candidate accessibility/layout gate failed: "+auditFailures.length+" findings");}
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
