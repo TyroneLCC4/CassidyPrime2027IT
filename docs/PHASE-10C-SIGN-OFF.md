@@ -1,0 +1,4 @@
+# Phase 10C candidate acceptance — pending final CI
+Verified initial baseline 489ac7927920f9c5ac42c1390ea0466f3522167a, GitHub Actions 50085600853: 44 regression + 3 SDK tests, zero known dependency vulnerabilities, Chromium 375/1440 passed.
+New scope: bounded paginated strong-read capture, duplicate/missing/changed record detection, legacy ticket/CRM/audit diagnostics, encrypted synthetic CLI and rollback runbook. New CI pending.
+No production records accessed. Source identity in a synthetic envelope is not proof of real data provenance. Production token scope, verified quiescence, actual backup, encrypted offsite custody, hosted restore, full application compatibility and measured RPO/RTO remain outstanding. Phase 10B security gates remain mandatory. No full production sign-off or deployment authorization.
