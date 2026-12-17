@@ -4,6 +4,7 @@ import {legacyStaffAllowed} from "../lib/sandbox-boundary.mjs";
 import {productionIdentity,productionStore} from "../lib/production-policy.mjs";
 import * as payfast from "../lib/payfast.mjs";
 import * as livePayment from "../lib/production-payment.mjs";
+import {commercialPublicationEnabled} from "../lib/commercial-publication.mjs";
 import * as commercial from "../lib/ai-commercial.mjs";
 import * as meter from "../lib/ai-meter.mjs";
 import { guideContext, urgency, providerFailure } from "../lib/triage.mjs";
@@ -150,6 +151,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
         if(m==="GET"){const view=await commercial.adminView(cs);return J({...view,livePaymentsEnabled:livePayment.productionPaymentEnabled(req,process.env),paymentReview:me.role==="admin"?livePayment.paymentReviewQueue(await cs.get("commercial/registry-v1",{type:"json",consistency:"strong"})):[]});}
         if(m==="POST"){const b=await body();b.actor=me.id;
           if(b.action==="linkTicket"){if(typeof b.ticketId!=="string"||!/^CPT-[A-Za-z0-9-]+$/.test(b.ticketId)||!await getTicket(b.ticketId))return J({error:"Ticket not found."},404);const result=await commercial.linkTicket(cs,b);if(result.ok)await audit(me.id,b.unlink===true?"crm.unlink":"crm.link",b.ticketId,b.companyId);return J(result,result.ok?200:400);}
+          if(["confirm","reconcileLive"].includes(b.action)&&!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
           if(b.action==="reconcileLive"){if(me.role!=="admin")return J({error:"Forbidden."},403);const result=await livePayment.reconcileLockedLivePayment({req,env:process.env,open:getStore,actor:me,review:b});if(result.ok&&!result.replay)await audit(me.id,"payment.reconciled",b.id);return J(result,result.ok?200:409);}
           const actions={sandboxCost:()=>commercial.recordSandboxCost(cs,me,b),statement:()=>commercial.sandboxStatement(cs,me,b),quote:()=>commercial.quoteOrder(cs,b),quoteService:()=>commercial.quoteService(cs,b),confirm:()=>commercial.confirmOrder(cs,b),cancel:()=>commercial.cancelOrder(cs,b),company:()=>commercial.createCompany(cs,b,meter.plans),companyState:()=>commercial.setCompany(cs,b),member:()=>commercial.issueMember(cs,b),revoke:()=>commercial.revokeMember(cs,b),cost:()=>commercial.recordCost(cs,b)};
           if(!Object.hasOwn(actions,b.action))return J({error:"Forbidden action."},403);
@@ -214,6 +216,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a),sandboxEnabled:!!payfast.config(req),livePaymentsEnabled:!!livePayment.liveMerchantConfig(req,process.env)});
       const b=await body();
       if(r==="ai/account/checkout"){
+        if(!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
         const live=livePayment.liveMerchantConfig(req,process.env);if(live){const result=await livePayment.beginLockedLiveCheckout({req,env:process.env,open:getStore,account:a,id:b.id,merchant:live});return J(result,result.ok?200:409);}
         const c=payfast.config(req);if(!c)return J({error:"Payments are not configured."},503);
         const result=await commercial.beginSandbox(store,a,b);return result.ok?J(payfast.checkout(c,result.order)):J(result,400);
