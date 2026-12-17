@@ -170,8 +170,23 @@ export async function executeSignedOperatorRehearsal(store,p,approvals,trust,sit
  const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",receiptKey,iv);
  cipher.setAAD(Buffer.from("cpit/synthetic/operator-receipt/v1:"+p.nonce));
  const ciphertext=Buffer.concat([cipher.update(temporary,"utf8"),cipher.final()]);
+ s.operatorNonces[p.nonce].accountVersion=a.version;
+ s.operatorNonces[p.nonce].authorizationDigest=digest(JSON.stringify([p.kind,p.siteId,p.incident,p.targetId??null,p.expectedVersion??null,p.name??null,p.email??null,p.nonce,p.issuedAt,p.expiresAt]));
  s.operatorNonces[p.nonce].receipt={iv:iv.toString("hex"),tag:cipher.getAuthTag().toString("hex"),ciphertext:ciphertext.toString("hex")};
  }
  return {ok:true,account:view(a),temporary};
  });
+}
+
+ // Read-only synthetic receipt retrieval; never exposed through HTTP.
+export async function retrieveSignedOperatorReceipt(store,p,approvals,trust,siteId,receiptKey){
+ if(siteId!=="synthetic-rehearsal"||p?.siteId!==siteId||!verifyOperatorAuthorization(p,approvals,trust)||!Buffer.isBuffer(receiptKey)||receiptKey.length!==32)return fail("Receipt authorization rejected.");
+ const state=await read(store),entry=state.operatorNonces?.[p.nonce],a=state.accounts[entry?.target];
+ if(!entry?.receipt||entry.kind!==p.kind||entry.incident!==p.incident||!a?.active||!a.mustChange||a.temporaryExpires<=Date.now()||a.version!==entry.accountVersion||entry.authorizationDigest!==digest(JSON.stringify([p.kind,p.siteId,p.incident,p.targetId??null,p.expectedVersion??null,p.name??null,p.email??null,p.nonce,p.issuedAt,p.expiresAt])))return fail("Receipt unavailable.");
+ try{
+ const d=createDecipheriv("aes-256-gcm",receiptKey,Buffer.from(entry.receipt.iv,"hex"));
+ d.setAAD(Buffer.from("cpit/synthetic/operator-receipt/v1:"+p.nonce));d.setAuthTag(Buffer.from(entry.receipt.tag,"hex"));
+ const temporary=Buffer.concat([d.update(Buffer.from(entry.receipt.ciphertext,"hex")),d.final()]).toString();
+ return {ok:true,account:view(a),temporary};
+ }catch{return fail("Receipt unavailable.");}
 }

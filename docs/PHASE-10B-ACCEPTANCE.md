@@ -4,3 +4,5 @@ Verified 36/36 automated tests and zero known dependency vulnerabilities at f17f
 Cost-controlled acceptance: use existing CI and synthetic stateful SDK transport; no additional Netlify project, live AI or payments. Hosted storage verification remains a separate release gate. Latest verified baseline 06fa3439: 36/36, CI 50041357185. Stateful integration test added; verification pending.
 
 Verified stateful synthetic SDK integration: 37/37 at 497e606c, CI 50046493933. Added encrypted credential receipt to the same synthetic registry transaction as nonce consumption; no production operator activation. Receipt retrieval and independent production trust configuration remain outstanding.
+
+Encrypted receipt verified at 7151db66, CI 50047472727, 37/37. Added read-only synthetic receipt retrieval with signature, request digest, account version, expiration and encryption key checks. CI pending; production remains locked.
