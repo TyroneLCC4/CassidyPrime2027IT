@@ -16,11 +16,18 @@ let browser;
 try{
  browser=await chromium.launch({headless:true});
  for(const width of [375,1440]){
- const page=await browser.newPage({viewport:{width,height:900}}),errors=[];
+ const page=await browser.newPage({viewport:{width,height:900}}),errors=[],requests=[];
+ let failAI=false;
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",async route=>{
  const url=new URL(route.request().url());
  if(url.origin!==origin)return route.abort();
+ if(url.pathname==="/api/ai/access")return route.fulfill({json:{name:"Synthetic free",remaining:5,limit:5,period:"today"}});
+ if(url.pathname==="/api/triage"){
+ const data=route.request().postDataJSON();requests.push(data);
+ if(failAI)return route.fulfill({status:503,json:{error:"Synthetic AI unavailable"}});
+ return route.fulfill({json:{reply:requests.length===1?"Check whether another device can connect.":"Synthetic escalation recommended.",status:requests.length===1?"in_progress":"escalate",ticketTitle:"Synthetic network issue",ticketDescription:"Synthetic network troubleshooting summary",category:"Network / VPN / Firewall",suggestedPriority:"P3",handoffReason:"Synthetic follow-up"}});
+ }
  if(url.pathname.startsWith("/api/"))return route.fulfill({status:401,contentType:"application/json",body:JSON.stringify({error:"Synthetic access denied"})});
  return route.continue();
  });
@@ -39,6 +46,27 @@ try{
  assert.equal(new URL(page.url()).hash,"#track");
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#log");
+ await page.goto(origin+"/#triage");
+ await page.getByLabel("Describe your IT issue").fill("Synthetic Wi-Fi issue");
+ await page.locator("#triageSend").click();
+ await page.getByText("Check whether another device can connect.",{exact:true}).waitFor();
+ await page.getByLabel("Describe your IT issue").fill("Another device also fails");
+ await page.locator("#triageSend").click();
+ await page.getByText("Synthetic escalation recommended.",{exact:true}).waitFor();
+ assert.equal(requests.length,2);assert.deepEqual(requests[1].messages.map(x=>x.role),["user","assistant","user"]);
+ await page.locator("#triageCreateTicket").click();
+ await page.waitForURL("**/portal.html#log");
+ assert.equal(await page.locator("textarea").inputValue(),"Synthetic network troubleshooting summary");
+ await page.goto(origin+"/#triage");
+ failAI=true;
+ await page.getByLabel("Describe your IT issue").fill("Synthetic Outlook failure");
+ await page.locator("#triageSend").click();
+ await page.locator("#triageError").filter({hasText:"Synthetic AI unavailable"}).waitFor();
+ assert.equal(await page.locator("#triageMessage").inputValue(),"Synthetic Outlook failure");
+ assert.equal(await page.locator("#selfHelp").getAttribute("open"),"");
+ await page.locator("#triageCreateTicket").click();
+ await page.waitForURL("**/portal.html#log");
+ assert.match(await page.locator("textarea").inputValue(),/AI unavailable; not diagnosed/);
  assert.deepEqual(errors,[]);
  await page.close();
  console.log("Synthetic browser smoke passed at width "+width);

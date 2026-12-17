@@ -10,3 +10,5 @@ Encrypted receipt verified at 7151db66, CI 50047472727, 37/37. Added read-only s
 CI 50047978290 verified 37/37 at 70cb06fe. Offline synthetic CLI now supports retrieve mode from registry-only encrypted snapshot, using original signed request and trust keys; output must be a new encrypted file. Subprocess recovery test checks identical registry and credential, no plaintext stdout. This is not a production utility. CI pending.
 
 Offline CLI recovery passed 37/37 in CI 50049594979. Browser job 50050170924 failed before browser execution because pinned Playwright does not support ubuntu26.04-x64. Pin browser runner to ubuntu-24.04 and add AI support entry link assertion. Browser verification pending.
+
+CI 50050434518 verified 37/37 plus Chromium smoke at 375 and 1440. Expanded browser test to cover mocked multi-turn AI troubleshooting, escalation, draft transfer and unavailable-AI fallback. No real AI calls; CI pending.
