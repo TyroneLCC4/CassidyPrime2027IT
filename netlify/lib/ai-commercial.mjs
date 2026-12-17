@@ -62,7 +62,7 @@ export async function confirmOrder(store,b,now=new Date()){
  if(!validId(b.id)||!safeRef(b.reference)||b.verified!==true)return fail("Confirm that the external payment was independently verified and enter its reference.");
  const reference=b.reference.toUpperCase();
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="quoted"||!active(s,o.companyId))return fail("Only an active quoted request can be confirmed.");
- if(Object.values(s.orders).some(x=>x.reference===reference))return fail("Payment reference already used.");
+ if(Object.values(s.orders).some(x=>x.reference===reference||x.liveReference===reference))return fail("Payment reference already used.");
  const period=month(now),total=Object.values(s.orders).filter(x=>x.companyId===o.companyId&&x.kind!=="service"&&x.state==="confirmed"&&x.period===period).reduce((n,x)=>n+x.credits,0);
  if(o.kind!=="service"&&total+o.credits>100000)return fail("Monthly pilot credit capacity reached.");
  Object.assign(o,{state:"confirmed",reference,period,confirmedAt:now.toISOString(),method:"manual-verification",...(o.kind==="service"?{fulfilment:"awaiting scheduling"}:{}),confirmedBy:clean(b.actor,150)});return {ok:true,order:o}});
