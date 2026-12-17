@@ -6,3 +6,5 @@ Cost-controlled acceptance: use existing CI and synthetic stateful SDK transport
 Verified stateful synthetic SDK integration: 37/37 at 497e606c, CI 50046493933. Added encrypted credential receipt to the same synthetic registry transaction as nonce consumption; no production operator activation. Receipt retrieval and independent production trust configuration remain outstanding.
 
 Encrypted receipt verified at 7151db66, CI 50047472727, 37/37. Added read-only synthetic receipt retrieval with signature, request digest, account version, expiration and encryption key checks. CI pending; production remains locked.
+
+CI 50047978290 verified 37/37 at 70cb06fe. Offline synthetic CLI now supports retrieve mode from registry-only encrypted snapshot, using original signed request and trust keys; output must be a new encrypted file. Subprocess recovery test checks identical registry and credential, no plaintext stdout. This is not a production utility. CI pending.
