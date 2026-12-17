@@ -17,7 +17,7 @@ try{
  browser=await chromium.launch({headless:true});
  for(const width of [375,1440]){
  const page=await browser.newPage({viewport:{width,height:900}}),errors=[],requests=[];
- let failAI=false;
+ let failAI=false,staffAccount=null;
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",async route=>{
  const url=new URL(route.request().url());
@@ -28,6 +28,9 @@ try{
  if(failAI)return route.fulfill({status:503,json:{error:"Synthetic AI unavailable"}});
  return route.fulfill({json:{reply:requests.length===1?"Check whether another device can connect.":"Synthetic escalation recommended.",status:requests.length===1?"in_progress":"escalate",ticketTitle:"Synthetic network issue",ticketDescription:"Synthetic network troubleshooting summary",category:"Network / VPN / Firewall",suggestedPriority:"P3",handoffReason:"Synthetic follow-up"}});
  }
+ if(staffAccount&&url.pathname==="/api/staff/me")return route.fulfill({json:{account:staffAccount}});
+ if(staffAccount&&["/api/staff/tickets","/api/staff/jobs"].includes(url.pathname))return route.fulfill({json:[]});
+ if(staffAccount&&url.pathname==="/api/staff/logout"){staffAccount=null;return route.fulfill({json:{ok:true}})}
  if(url.pathname.startsWith("/api/"))return route.fulfill({status:401,contentType:"application/json",body:JSON.stringify({error:"Synthetic access denied"})});
  return route.continue();
  });
@@ -67,6 +70,22 @@ try{
  await page.locator("#triageCreateTicket").click();
  await page.waitForURL("**/portal.html#log");
  assert.match(await page.locator("textarea").inputValue(),/AI unavailable; not diagnosed/);
+ staffAccount={id:"synthetic-engineer",name:"Synthetic Engineer",role:"engineer",mustChange:false,mfaEnabled:true};
+ await page.goto(origin+"/staff.html");
+ await page.getByRole("heading",{name:"Management overview"}).waitFor();
+ await page.getByRole("button",{name:"Support tickets",exact:true}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
+ assert.equal(await page.getByRole("button",{name:"Commercial & finance",exact:true}).count(),0);
+ await page.getByRole("button",{name:"Sign out",exact:true}).click();
+ await page.getByRole("heading",{name:"Individual staff sign in"}).waitFor();
+ staffAccount={id:"synthetic-pending",name:"Synthetic Pending",role:"admin",mustChange:true,mfaEnabled:false};
+ await page.reload();
+ await page.getByRole("heading",{name:"Replace temporary password"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
+ staffAccount={...staffAccount,mustChange:false};
+ await page.reload();
+ await page.getByRole("heading",{name:"Set up authenticator MFA"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  await page.close();
  console.log("Synthetic browser smoke passed at width "+width);

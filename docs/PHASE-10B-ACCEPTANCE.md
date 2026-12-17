@@ -12,3 +12,5 @@ CI 50047978290 verified 37/37 at 70cb06fe. Offline synthetic CLI now supports re
 Offline CLI recovery passed 37/37 in CI 50049594979. Browser job 50050170924 failed before browser execution because pinned Playwright does not support ubuntu26.04-x64. Pin browser runner to ubuntu-24.04 and add AI support entry link assertion. Browser verification pending.
 
 CI 50050434518 verified 37/37 plus Chromium smoke at 375 and 1440. Expanded browser test to cover mocked multi-turn AI troubleshooting, escalation, draft transfer and unavailable-AI fallback. No real AI calls; CI pending.
+
+CI 50051510645 passed 37/37 and expanded AI conversation/fallback browser journeys at 375/1440. Added mocked engineer navigation isolation, logout, temporary-password and MFA enrollment gate browser assertions. Pending CI. Production operator remains unconditionally locked; real hosted storage and live AI remain release gates.
