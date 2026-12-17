@@ -1,5 +1,6 @@
 import {chromium,firefox,webkit} from "playwright";
 import assert from "node:assert/strict";
+import {estimateSupport} from "../netlify/lib/pricing.mjs";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
@@ -21,7 +22,7 @@ try{
  browser=await engines[engine].launch({headless:true});
  for(const width of engine==="chromium"?[320,375,768,1024,1440]:[375,1440]){
  const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce"}),errors=[],requests=[];
- async function audit(state){if(engine!=="chromium"||![375,1440].includes(width))return;await page.addScriptTag({path:axePath});const result=await page.evaluate(async()=>{const r=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)})),incomplete:r.incomplete.map(v=>v.id)}});console.log("Accessibility "+state+" "+width+" "+JSON.stringify(result));for(const v of result.violations) auditFailures.push({state,width,id:v.id,impact:v.impact,targets:v.targets});}
+ async function audit(state){if(engine!=="chromium"||![375,1440].includes(width))return;await page.addScriptTag({path:axePath});const result=await page.evaluate(async()=>{const r=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)})),incomplete:r.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))}});console.log("Accessibility "+state+" "+width+" "+JSON.stringify(result));for(const v of result.violations) auditFailures.push({state,width,id:v.id,impact:v.impact,targets:v.targets});}
  async function measure(state){if(engine!=="chromium"||![375,1440].includes(width))return;const m=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return {domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),loadMs:Math.round(n?.loadEventEnd||0),decodedHtmlBytes:n?.decodedBodySize||0,viewport:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,resources:performance.getEntriesByType("resource").length}});console.log("Local performance "+state+" "+width+" "+JSON.stringify(m));if(m.decodedHtmlBytes>350000)throw Error("HTML exceeds candidate 350 KB budget: "+state);if(m.scrollWidth>m.viewport+2)auditFailures.push({state,width,id:"horizontal-overflow",impact:"layout",targets:[m.scrollWidth,m.viewport]});}
  let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[];
  const ticketId="CPT-2026-0123456789ABCDEF1234",stamp="2026-12-17T10:00:00Z";
@@ -67,6 +68,9 @@ try{
  await page.keyboard.press("Tab");assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),"Skip to main content");await page.keyboard.press("Enter");assert.equal(await page.evaluate(()=>document.activeElement?.id),"top");
  const menu=page.locator("#menuToggle");if(await menu.isVisible()){await menu.click();assert.equal(await menu.getAttribute("aria-expanded"),"true");await page.keyboard.press("Escape");assert.equal(await menu.getAttribute("aria-expanded"),"false");assert.equal(await menu.evaluate(e=>document.activeElement===e),true)}
  assert.equal(await page.locator("meta[name=robots]").getAttribute("content"),"noindex, nofollow, noarchive");
+ for(const [type,minutes,afterHours] of [["remote",15,false],["remote",45,true],["onsite",75,false],["onsite",60,true]]){const expected=estimateSupport(type,minutes,afterHours);await page.locator("#estimate-type").selectOption(type);await page.locator("#estimate-minutes").fill(String(minutes));await page.locator("#estimate-after").setChecked(afterHours);const actual=await page.locator("#estimate-result").textContent(),display=await page.evaluate(cents=>new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR"}).format(cents/100),expected.amountCents);assert.equal(actual,display+" estimated labour · "+expected.billed+" billable minutes");}
+ await page.locator("#estimate-minutes").fill("0");assert.equal(await page.locator("#estimate-result").textContent(),"Enter 15–480 minutes.");await page.locator("#estimate-minutes").fill("60");
+
  await page.getByRole("link",{name:"Candidate disclosures",exact:true}).click();await page.getByRole("heading",{name:"Candidate data and service disclosures"}).waitFor();await audit("disclosures");await measure("disclosures");
  await page.goto(origin+"/#triage");
  await page.getByLabel("Describe your IT issue").fill("Synthetic Wi-Fi issue");
