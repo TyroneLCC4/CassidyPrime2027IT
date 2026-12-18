@@ -1,0 +1,2 @@
+# Candidate reconciliation increment
+API remains disabled. Portal uses one UUID per rendered form; retries in same form reuse ID, reload persistence not implemented. MFA replacement UI staged. Ticket creation replay repairs CRM and audit, CAS prevents lost CRM links. Individual MFA admin can reconcile one ticket by ID. No scheduled worker or bounded outbox yet. Legacy routes remain blocked; capability migration pending. No production deployment.

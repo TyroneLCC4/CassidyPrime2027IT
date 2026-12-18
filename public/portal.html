@@ -1,52 +1,56 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Log or Track a Ticket | Cassidy Prime Tech</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/style.css"></head>
-<body><header><div class="wrap"><a class="brand" href="/"><img src="/logo.png" alt="">CASSIDY PRIME TECH</a><a href="/admin.html">Engineer login</a></div></header>
-<div class="wrap" style="max-width:820px"><div class="tabs"><button id="t1" class="on">Log a ticket</button><button id="t2">Track a ticket</button></div><div id="v"></div></div>
+<!DOCTYPE html><html lang="en-ZA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Log or Track a Ticket | Cassidy Prime IT</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/style.css"><meta name="robots" content="noindex, nofollow, noarchive"><link rel="stylesheet" href="/workspace.css"></head>
+<body class="workspace"><a class="skip-link" href="#support-main">Skip to main content</a><aside role="note" style="background:#fff1c2;color:#382500;padding:12px 20px;text-align:center;font:600 15px/1.5 system-ui,sans-serif;border-bottom:2px solid #a66b00">TEST ENVIRONMENT — PayFast sandbox only. No real payments, credits or service dispatch. Use synthetic data only; do not enter real customer details or confidential information.</aside><header><div class="wrap"><a class="brand" href="/"><img src="/logo.png" alt="">CASSIDY PRIME IT</a><a href="/staff.html">Staff sign in</a></div></header>
+<main id="support-main" tabindex="-1" class="wrap" style="max-width:820px"><section class="card"><h1>Client support</h1><p>Start with guided AI support for a new issue, or contact a human if needed. Already have a ticket? Track it using the ticket ID and email.</p><a class="btn" href="/#triage">Start AI support</a> <a class="btn sec" href="/account.html">Company AI account</a> <a href="https://wa.me/27621465780">Speak to a human</a></section><div class="tabs"><button id="t1" class="on">Log a ticket</button><button id="t2">Track a ticket</button></div><div id="v"></div></main>
 <script type="module">
 import {$,h,api,fmt,tag,stars,msg} from "/app.js";
 const CATS=["Microsoft 365 & Exchange","Azure / GCP Cloud","Network / VPN / Firewall","Cybersecurity & EDR","Endpoint / Hardware & OS","Active Directory / Entra ID"];
 const LOCS=["Sandton CBD","Rosebank","Midrand / Waterfall","Fourways / Bryanston","Pretoria / Centurion","Johannesburg CBD","Cape Town","Durban / Umhlanga","Remote / Work-From-Home"];
+let aiDraft=null;try{aiDraft=JSON.parse(sessionStorage.getItem("cpt.aiTriageDraft")||"null")}catch{aiDraft=null}
 const v=$("#v"),t1=$("#t1"),t2=$("#t2");
 const opt=a=>a.map(x=>h("option",{},x));
-const field=(l,el)=>h("div",{},h("label",{},l),el);
-function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2);v.replaceChildren(n==1?logForm():trackForm(pre));history.replaceState(null,"",n==1?"#log":"#track")}
+let fieldId=0;const field=(l,el)=>{const id="field-"+(++fieldId);el.id=id;return h("div",{},h("label",{for:id},l),el)};
+function tab(n,pre){t1.classList.toggle("on",n==1);t2.classList.toggle("on",n==2);t1.setAttribute("aria-pressed",String(n===1));t2.setAttribute("aria-pressed",String(n===2));v.replaceChildren(n==1?logForm():trackForm(pre));history.replaceState(null,"",n==1?"#log":"#track")}
 t1.onclick=()=>tab(1);t2.onclick=()=>tab(2);
 
 function logForm(){
+  let requestId;try{requestId=sessionStorage.getItem("cpt.ticket.requestId")||crypto.randomUUID();sessionStorage.setItem("cpt.ticket.requestId",requestId)}catch{requestId=crypto.randomUUID()}
   const f={};const mk=(k,l,t="text",req=true)=>field(l,f[k]=h("input",{type:t,required:req,maxlength:140}));
-  f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard (8h)","P1|Critical outage (30 min)","P2|High (2h)","P4|Low (24h)"].map(x=>x.split("|")[1])));
-  const pr={"Standard (8h)":"P3","Critical outage (30 min)":"P1","High (2h)":"P2","Low (24h)":"P4"};
-  f.description=h("textarea",{rows:5,required:true,maxlength:3000});const out=h("div"),hp=h("input",{class:"hp",name:"website",tabindex:-1,autocomplete:"off","aria-hidden":true});
+  f.category=h("select",{},opt(CATS));f.location=h("select",{},opt(LOCS));f.priority=h("select",{},opt(["P3|Standard","P1|Critical outage","P2|High","P4|Low"].map(x=>x.split("|")[1])));
+  const pr={"Standard":"P3","Critical outage":"P1","High":"P2","Low":"P4"};
+  f.description=h("textarea",{rows:5,required:true,maxlength:3000});const out=h("div"),hp=h("input",{class:"hp",name:"website",tabindex:-1,autocomplete:"off","aria-hidden":true,hidden:true});
   const btn=h("button",{class:"btn"},"Submit ticket");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();btn.disabled=true;out.replaceChildren();
-    try{const d=await api("tickets","POST",{name:f.name.value,email:f.email.value,phone:f.phone.value,company:f.company.value,location:f.location.value,category:f.category.value,priority:pr[f.priority.value],title:f.title.value,description:f.description.value,website:hp.value});
-      v.replaceChildren(h("div",{class:"card"},h("h2",{},"Ticket logged: "+d.id),h("p",{},"Keep this number. You will need it with your email to track progress. Response target: "+fmt(d.slaDue)+"."),h("button",{class:"btn",onclick(){tab(2,{id:d.id,email:f.email.value})}},"Track this ticket")));
+    try{const d=await api("tickets","POST",{requestId,name:f.name.value,email:f.email.value,phone:f.phone.value,company:f.company.value,location:f.location.value,category:f.category.value,priority:pr[f.priority.value],title:f.title.value,description:f.description.value,website:hp.value});
+      try{sessionStorage.removeItem("cpt.ticket.requestId");sessionStorage.removeItem("cpt.aiTriageDraft")}catch{}aiDraft=null;
+      v.replaceChildren(h("div",{class:"card"},h("h2",{},"Ticket logged: "+d.id),h("p",{},"Keep this number. You will need it with your email to track progress. Indicative queue target (not a contractual SLA): "+fmt(d.slaDue)+"."),h("button",{class:"btn",onclick(){tab(2,{id:d.id,email:f.email.value})}},"Track this ticket")));
     }catch(x){out.replaceChildren(msg("err",x.message));btn.disabled=false}}},
     h("h2",{},"Log a support ticket"),h("div",{class:"fg"},mk("name","Your name"),mk("email","Email","email"),mk("phone","Phone / WhatsApp","tel",false),mk("company","Company",undefined,false)),
     h("div",{class:"fg"},field("Location",f.location),field("Issue category",f.category),field("Urgency",f.priority)),
-    h("div",{class:"fg"},mk("title","Short summary")),field("Describe the problem",f.description),hp,out,h("p",{},btn));
+    h("div",{class:"fg"},mk("title","Short summary")),field("Describe the problem",f.description),h("p",{},"Use synthetic data in this candidate. Never include passwords, MFA codes or confidential information."),h("a",{href:"/candidate-disclosures.html"},"Candidate data and service disclosures"),aiDraft?h("p",{class:"msg ok"},"Support draft prefilled. Review the summary, category and urgency before submitting."):null,hp,out,h("p",{},btn));
+  if(aiDraft){f.title.value=String(aiDraft.title||"IT support request").slice(0,140);f.description.value=String(aiDraft.description||"").slice(0,3000);if(CATS.includes(aiDraft.category))f.category.value=aiDraft.category;const suggested=Object.keys(pr).find(k=>pr[k]===aiDraft.priority);if(suggested)f.priority.value=suggested}
   return form}
 
 function trackForm(pre={}){
   const id=h("input",{required:true,placeholder:"CPT-2026-0123456789ABCDEF1234",value:pre.id||""}),em=h("input",{type:"email",required:true,value:pre.email||""}),out=h("div");
   const form=h("form",{class:"card",async onsubmit(e){e.preventDefault();out.replaceChildren();try{out.replaceChildren(view(await api("track","POST",{id:id.value,email:em.value}),id.value,em.value))}catch(x){out.replaceChildren(msg("err",x.message))}}},
     h("h2",{},"Track a ticket"),h("div",{class:"fg"},field("Ticket ID",id),field("Email used on the ticket",em)),h("button",{class:"btn"},"Look up"));
-  const w=h("div",{},form,out);if(pre.id)form.requestSubmit();return w}
+  const w=h("div",{},form,out);if(pre.id)queueMicrotask(()=>{if(form.isConnected)form.requestSubmit()});return w}
 
 const BAN={new:["Queued for triage","#06b6d4"],in_progress:["Engineer working on it","#f59e0b"],resolved:["Successfully resolved","#10b981"],reopened:["Reopened and re-dispatched","#ef4444"],closed:["Resolution confirmed and verified","#10b981"]};
 function view(t,id,email){
   const [bt,bc]=BAN[t.status],ban=h("div",{class:"banner"},h("h3",{},bt),h("div",{},t.id+" · "+t.priority+" · "+t.category));ban.style.setProperty("--c",bc);
   const box=h("div",{class:"card"},h("div",{style:"display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"},h("h2",{},t.title),tag(t.status)),ban,
     h("p",{},t.name+(t.company?" · "+t.company:"")+" · "+t.location),
-    t.status==="new"||t.status==="in_progress"||t.status==="reopened"?h("p",{},"SLA target: ",h("b",{},fmt(t.slaDue)),t.assignee?" · Engineer: "+t.assignee:""):null,
+    t.status==="new"||t.status==="in_progress"||t.status==="reopened"?h("p",{},"Indicative queue target: ",h("b",{},fmt(t.slaDue)),t.assignee?" · Engineer: "+t.assignee:""):null,
     t.reopenCount?h("p",{},"Reopened "+t.reopenCount+" time(s)."):null);
   const refresh=async()=>{try{box.replaceWith(view(await api("track","POST",{id,email}),id,email))}catch(x){box.append(msg("err",x.message))}};
   if(t.status==="resolved"){let r=0;const c=h("textarea",{rows:2,placeholder:"Comments (optional)"}),why=h("textarea",{rows:2,placeholder:"What is still not working?"}),o=h("div");
-    box.append(h("h3",{},"Is everything working?"),h("p",{},"Please confirm the fix and rate our service."),stars(n=>r=n),c,
+    box.append(h("h3",{},"Is everything working?"),h("p",{},"Please confirm the fix and rate our service."),stars(n=>r=n),field("Resolution comments (optional)",c),
       h("p",{},h("button",{class:"btn",async onclick(){try{await api("respond","POST",{id,email,action:"confirm",rating:r,comment:c.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Confirm resolution")),
-      h("h3",{},"Still broken?"),why,h("p",{},h("button",{class:"btn bad",async onclick(){try{await api("respond","POST",{id,email,action:"reopen",reason:why.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Reopen ticket")),o)}
-  if(t.status==="closed"&&t.csat)box.append(h("div",{class:"card cert"},h("h3",{},"Post-incident verification certificate"),h("p",{},`Ticket ${t.id} was resolved on ${fmt(t.resolvedAt)} and confirmed by ${t.name} on ${fmt(t.csat.at)} with a satisfaction rating of ${t.csat.rating}/5.`),h("p",{},"Issued by Cassidy Prime Tech (Pty) Ltd."),h("button",{class:"btn sec noprint",onclick(){print()}},"Print / save as PDF")));
+      h("h3",{},"Still broken?"),field("Reason for reopening",why),h("p",{},h("button",{class:"btn bad",async onclick(){try{await api("respond","POST",{id,email,action:"reopen",reason:why.value});refresh()}catch(x){o.replaceChildren(msg("err",x.message))}}},"Reopen ticket")),o)}
+  if(t.status==="closed"&&t.csat)box.append(h("div",{class:"card cert"},h("h3",{},"Post-incident verification certificate"),h("p",{},`Ticket ${t.id} was resolved on ${fmt(t.resolvedAt)} and confirmed by ${t.name} on ${fmt(t.csat.at)} with a satisfaction rating of ${t.csat.rating}/5.`),h("p",{},"Recorded by Cassidy Prime IT — customer confirmation record, not an independent certification."),h("button",{class:"btn sec noprint",onclick(){print()}},"Print / save as PDF")));
   box.append(h("h3",{},"Timeline"),h("ul",{class:"tl"},t.timeline.slice().reverse().map(e=>h("li",{},e.text,h("small",{},fmt(e.at)+" · "+e.by)))));
   return box}
 tab(location.hash==="#track"?2:1);

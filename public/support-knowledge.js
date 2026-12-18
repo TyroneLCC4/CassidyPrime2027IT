@@ -1,0 +1,13 @@
+// Candidate general-purpose guidance. Review before approving as company-specific policy.
+export const articles = [
+  {id:"outlook", title:"Outlook and email", category:"Microsoft 365 & Exchange", keywords:["outlook","email","mail","exchange","sync"], checks:["Check whether other websites load normally.","If your organisation permits webmail, check whether email works there using your usual trusted bookmark.","Note the exact error and whether other users are affected. Do not share mailbox contents or credentials."]},
+  {id:"network",title:"Internet, Wi-Fi and VPN",category:"Network / VPN / Firewall",keywords:["internet","wifi","wi-fi","network","vpn","connection"],checks:["Check whether the device is connected to the expected network.","Try a known, trusted website and check whether other devices are affected.","Record the error and whether the problem affects one device or the whole office. Do not reset shared network equipment."]},
+  {id:"device",title:"Slow or freezing computer",category:"Endpoint / Hardware & OS",keywords:["slow","freeze","freezing","windows","mac","computer","laptop","performance"],checks:["Save your work if the device is responsive.","Note whether one app or the entire device is slow.","Close unused applications normally, if safe; report persistent freezes to support."]},
+  {id:"printer",title:"Printer or scanner",category:"Endpoint / Hardware & OS",keywords:["printer","print","scanner"],checks:["Check the device display for an error or paper warning.","Confirm the intended printer is selected.","Check whether other authorised users can print. Avoid modifying shared print settings."]},
+  {id:"account",title:"Sign-in and account access",category:"Active Directory / Entra ID",keywords:["login","sign-in","sign in","account","password","mfa"],checks:["Check the account name and use your organisation’s trusted sign-in page.","Record the error without sharing passwords or verification codes.","Contact support if access remains blocked; never approve an unexpected MFA prompt."]},
+  {id:"security",title:"Suspected security incident",category:"Cybersecurity & EDR",keywords:["ransomware","phishing","malware","compromised","fraud","breach","stolen","suspicious"],checks:["Stop interacting with suspicious messages or prompts.","Preserve evidence and contact a human support professional promptly.","Do not disable security tools or delete evidence. Follow your organisation’s incident process."]}
+];
+export function relevantArticles(text) {
+  const v=String(text).toLowerCase();
+  return articles.map(a=>({a,score:a.keywords.filter(k=>v.includes(k)).length})).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,2).map(x=>x.a);
+}

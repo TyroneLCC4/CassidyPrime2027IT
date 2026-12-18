@@ -1,0 +1,2 @@
+# Signed operator authorization
+Ed25519 verifier binds operation, site, incident, target/version, initial name/email, nonce and 15-minute validity. Two distinct trusted public keys required; trust roots must be independently provisioned. Synthetic tests only. No production keys enrolled, no nonce consumption ledger, no execution integration. Existing activation locks remain unchanged. Production operator execution remains outstanding.
