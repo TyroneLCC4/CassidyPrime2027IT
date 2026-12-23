@@ -49,7 +49,7 @@ export async function handleTriage(req,{enabled=false,providerKey="",readPolicy,
       const apiKey = typeof providerKey==="string"?providerKey.trim():"";
       if (!apiKey) return J({ error: "AI support is not configured yet. Please log a support ticket or contact Cassidy Prime IT on WhatsApp." }, 503);
       const b = await req.json().catch(() => ({}));
-      if (!Array.isArray(b.messages)) return J({ error: "Please describe the IT issue to begin." }, 400);
+      if (!Array.isArray(b?.messages)) return J({ error: "Please describe the IT issue to begin." }, 400);
       const messages = b.messages
         .filter(x => x && (x.role === "user" || x.role === "assistant") && typeof x.content === "string")
         .slice(-12)
@@ -81,7 +81,7 @@ export async function handleTriage(req,{enabled=false,providerKey="",readPolicy,
       if (!providerResponse.ok) {
         await restore();
         console.error("AI triage provider request failed:", providerResponse.status, providerData?.error?.code || "provider_error");
-        return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional.", code: providerFailure(providerResponse.status, providerData.error?.code) }, 502);
+        return J({ error: "The AI assistant is temporarily unavailable. Please try again or contact a human support professional.", code: providerFailure(providerResponse.status, providerData?.error?.code) }, 502);
       }
       try{await meter.recordProviderUsage(store,reservation,policy.model,providerData?.usage,policy)}catch{console.error("AI token usage recording failed")}
       const outputText = (Array.isArray(providerData?.output)?providerData.output:[])
