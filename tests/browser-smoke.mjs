@@ -77,7 +77,14 @@ try{
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#log");
  await page.goto(origin+"/");await audit("homepage");await measure("homepage");
- await page.keyboard.press("Tab");assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),"Skip to main content");await page.keyboard.press("Enter");assert.equal(await page.evaluate(()=>document.activeElement?.id),"top");
+ // WebKit's default keyboard navigation skips links with plain Tab; Alt+Tab
+ // traverses the full link/control order (Playwright upstream issue #5609).
+ // Keep genuine sequential keyboard navigation and all focus assertions.
+ const forwardKey=engine==="webkit"?"Alt+Tab":"Tab";
+ await page.keyboard.press(forwardKey);
+ assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),"Skip to main content",engine+" must reach the skip link with "+forwardKey);
+ assert.equal(await page.locator(".skip-link").evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth}),true,"Focused skip link must be visible");
+ await page.keyboard.press("Enter");assert.equal(await page.evaluate(()=>document.activeElement?.id),"top","Skip link must move keyboard focus to main content");
  const menu=page.locator("#menuToggle");if(await menu.isVisible()){await menu.click();assert.equal(await menu.getAttribute("aria-expanded"),"true");await page.keyboard.press("Escape");assert.equal(await menu.getAttribute("aria-expanded"),"false");assert.equal(await menu.evaluate(e=>document.activeElement===e),true)}
  assert.equal(await page.locator("meta[name=robots]").getAttribute("content"),"noindex, nofollow, noarchive");
  for(const [type,minutes,afterHours] of [["remote",15,false],["remote",45,true],["onsite",75,false],["onsite",60,true]]){const expected=estimateSupport(type,minutes,afterHours);await page.locator("#estimate-type").selectOption(type);await page.locator("#estimate-minutes").fill(String(minutes));await page.locator("#estimate-after").setChecked(afterHours);const actual=await page.locator("#estimate-result").textContent(),display=await page.evaluate(cents=>new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR"}).format(cents/100),expected.amountCents);assert.equal(actual,display+" estimated labour · "+expected.billed+" billable minutes");}
