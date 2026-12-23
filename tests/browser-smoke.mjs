@@ -24,15 +24,18 @@ try{
  const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce"}),errors=[],requests=[];
  async function audit(state){if(engine!=="chromium"||![375,1440].includes(width))return;await page.addScriptTag({path:axePath});const result=await page.evaluate(async()=>{const r=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)})),incomplete:r.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))}});console.log("Accessibility "+state+" "+width+" "+JSON.stringify(result));for(const v of result.violations) auditFailures.push({state,width,id:v.id,impact:v.impact,targets:v.targets});}
  async function measure(state){if(engine!=="chromium"||![375,1440].includes(width))return;const m=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return {domContentLoadedMs:Math.round(n?.domContentLoadedEventEnd||0),loadMs:Math.round(n?.loadEventEnd||0),decodedHtmlBytes:n?.decodedBodySize||0,viewport:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,resources:performance.getEntriesByType("resource").length}});console.log("Local performance "+state+" "+width+" "+JSON.stringify(m));if(m.decodedHtmlBytes>350000)throw Error("HTML exceeds candidate 350 KB budget: "+state);if(m.scrollWidth>m.viewport+2)auditFailures.push({state,width,id:"horizontal-overflow",impact:"layout",targets:[m.scrollWidth,m.viewport]});}
- let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[];
+ let failAI=false,staffAccount=null,companyRole=null,ticketState="new",ticketAttempts=[],orderRequests=[],lockedPreview=false,quoteAccepted=false,financeReleased=false,reconciliations=[];
+ const quoteVersion="a".repeat(64);
  const ticketId="CPT-2026-0123456789ABCDEF1234",stamp="2026-12-17T10:00:00Z";
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",async route=>{
  const url=new URL(route.request().url());
  if(url.origin!==origin)return route.abort();
+ if(lockedPreview&&url.pathname.startsWith("/api/"))return route.fulfill({status:503,json:{error:"Production candidate is not activated."}});
  if(url.pathname==="/api/ai/access"&&route.request().method()==="POST"){companyRole="billing";return route.fulfill({json:{ok:true}})}
  if(url.pathname==="/api/ai/access"&&route.request().method()==="DELETE"){companyRole=null;return route.fulfill({json:{ok:true}})}
- if(url.pathname==="/api/ai/account"&&companyRole)return route.fulfill({json:{company:{name:"Synthetic Company"},member:{label:"Synthetic member",role:companyRole},allowance:{name:"Synthetic",limit:50,remaining:40},sandboxEnabled:false,livePaymentsEnabled:false,orders:[{id:"synthetic-order",kind:"credits",credits:50,amountCents:5000,state:"live_pending"},{id:"synthetic-quote",kind:"credits",credits:50,amountCents:5000,state:"quoted"}]}});
+ if(url.pathname==="/api/ai/account"&&companyRole)return route.fulfill({json:{company:{name:"Synthetic Company"},member:{label:"Synthetic member",role:companyRole},allowance:{name:"Synthetic",limit:50,remaining:40},commercialPublicationEnabled:true,sandboxEnabled:false,livePaymentsEnabled:false,orders:[{id:"synthetic-order",kind:"credits",credits:50,amountCents:5000,state:"live_pending"},{id:"synthetic-quote",kind:"credits",credits:50,amountCents:5000,state:"quoted"},{id:"synthetic-service",kind:"service",serviceType:"remote",scope:"Synthetic scope",amountCents:65000,state:"quoted",serviceQuote:{version:quoteVersion,accepted:quoteAccepted,acceptedAt:quoteAccepted?stamp:null}}]}});
+ if(url.pathname==="/api/ai/account/accept-quote"&&companyRole==="billing"){assert.deepEqual(route.request().postDataJSON(),{id:"synthetic-service",version:quoteVersion,accepted:true});quoteAccepted=true;return route.fulfill({json:{ok:true}})}
  if(url.pathname==="/api/ai/account/request"&&companyRole==="billing"){orderRequests.push(route.request().postDataJSON());return route.fulfill({json:{ok:true}})}
  if(url.pathname==="/api/tickets"){ticketAttempts.push(route.request().postDataJSON());if(ticketAttempts.length===1)return route.fulfill({status:503,json:{error:"Synthetic temporary failure"}});return route.fulfill({json:{id:ticketId,slaDue:stamp}})}
  if(url.pathname==="/api/track")return route.fulfill({json:{id:ticketId,title:"Synthetic network issue",name:"Synthetic Customer",location:"Remote",priority:"P3",category:"Network / VPN / Firewall",status:ticketState,slaDue:stamp,resolvedAt:stamp,csat:ticketState==="closed"?{rating:5,at:stamp}:null,timeline:[{text:"Synthetic public note",at:stamp,by:"Support"}]}});
@@ -45,10 +48,19 @@ try{
  }
  if(staffAccount&&url.pathname==="/api/staff/me")return route.fulfill({json:{account:staffAccount}});
  if(staffAccount&&["/api/staff/tickets","/api/staff/jobs"].includes(url.pathname))return route.fulfill({json:[]});
+ if(staffAccount?.role==="admin"&&url.pathname==="/api/staff/commercial"){
+ if(route.request().method()==="POST"){const data=route.request().postDataJSON();assert.deepEqual(data,{action:"reconcileLive",id:"synthetic-paid",reference:"123",amountCents:5000,statementReference:"SYNTH-STMT",verified:true});reconciliations.push(data);return route.fulfill({json:{ok:true}})}
+ return route.fulfill({json:{period:"2026-12",revenueCents:0,finance:{sandboxPaidCents:0,quotedCents:0,sandboxStatementCents:0,pendingRequests:0,recordedMinutes:0},sandboxCostReport:null,verifiedCostCents:null,companies:[],members:[],orders:[{id:"synthetic-paid",kind:"credits",state:"live_paid",amountCents:5000}],paymentReview:reconciliations.length?[]:[{id:"synthetic-paid",state:"live_paid",kind:"credits",amountCents:5000,ageHours:2,liveReference:"123"}],commercialPublicationEnabled:financeReleased,livePaymentsEnabled:financeReleased}});
+ }
  if(staffAccount&&url.pathname==="/api/staff/logout"){staffAccount=null;return route.fulfill({json:{ok:true}})}
  if(url.pathname.startsWith("/api/"))return route.fulfill({status:401,contentType:"application/json",body:JSON.stringify({error:"Synthetic access denied"})});
  return route.continue();
  });
+ lockedPreview=true;
+ await page.goto(origin+"/staff.html");await page.getByRole("heading",{name:"Staff workspace unavailable"}).waitFor();assert.equal(await page.getByRole("button",{name:"Sign in",exact:true}).count(),0);
+ await page.goto(origin+"/account.html");await page.getByRole("heading",{name:"Company account unavailable"}).waitFor();assert.equal(await page.getByRole("button",{name:"Sign in",exact:true}).count(),0);
+ for(const path of ["/admin.html","/commercial-admin.html"]){await page.goto(origin+path);await page.getByRole("link",{name:"Open staff workspace"}).waitFor();assert.equal(await page.getByRole("link",{name:"Open staff workspace"}).getAttribute("href"),"/staff.html")}
+ lockedPreview=false;
  await page.goto(origin+"/staff.html");
  await page.getByRole("heading",{name:"Individual staff sign in"}).waitFor();await audit("staff-sign-in");await measure("staff-sign-in");
  await page.getByLabel("Email",{exact:true}).fill("synthetic@example.test");
@@ -82,13 +94,13 @@ try{
  assert.equal(requests.length,2);assert.deepEqual(requests[1].messages.map(x=>x.role),["user","assistant","user"]);
  await page.locator("#triageCreateTicket").click();
  await page.waitForURL("**/portal.html#log");
- assert.equal(await page.locator("textarea").inputValue(),"Synthetic network troubleshooting summary");
+ assert.equal(await page.locator("textarea").inputValue(),"Synthetic network troubleshooting summary");assert.equal(await page.evaluate(()=>sessionStorage.getItem("cpt.aiTriageDraft")),null);
  await page.getByLabel("Your name").fill("Synthetic Customer");await page.getByLabel("Email",{exact:true}).fill("synthetic@example.test");
  await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("alert").filter({hasText:"Synthetic temporary failure"}).waitFor();
  await page.getByRole("button",{name:"Submit ticket"}).click();await page.getByRole("heading",{name:"Ticket logged: "+ticketId}).waitFor();assert.equal(ticketAttempts[0].requestId,ticketAttempts[1].requestId);
  ticketState="resolved";await page.getByRole("button",{name:"Track this ticket"}).click();await page.getByRole("heading",{name:"Is everything working?"}).waitFor();await audit("ticket-resolved");await page.getByLabel("Reason for reopening").fill("Synthetic issue remains");await page.getByRole("button",{name:"Reopen ticket"}).click();await page.getByText("Reopened and re-dispatched",{exact:true}).waitFor();
  ticketState="resolved";await page.getByRole("button",{name:"Look up"}).click();await page.getByRole("button",{name:"5 star",exact:true}).click();assert.equal(await page.getByRole("button",{name:"5 star",exact:true}).getAttribute("aria-pressed"),"true");await page.getByRole("button",{name:"Confirm resolution"}).click();await page.getByRole("heading",{name:"Post-incident verification certificate"}).waitFor();
- await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").waitFor();await audit("account-sign-in");await measure("account-sign-in");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await audit("account-billing");await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/account/request"&&r.ok()),page.getByRole("button",{name:"Request quote",exact:true}).click()]);await page.getByRole("button",{name:"Request quote",exact:true}).waitFor();assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
+ await page.goto(origin+"/account.html");await page.getByLabel("Company access credential").waitFor();await audit("account-sign-in");await measure("account-sign-in");await page.getByLabel("Company access credential").fill("synthetic-credential");await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.getByRole("heading",{name:"Synthetic Company"}).waitFor();await audit("account-billing");await page.getByText("Payment verification pending — contact support before retrying",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:/Pay with PayFast|Test with PayFast/}).count(),0);const accept=page.getByRole("button",{name:"Accept this quotation"});assert.equal(await accept.isDisabled(),true);await page.getByLabel("I accept this quoted scope and amount. This is not payment confirmation.").check();await accept.click();await page.getByText("Quotation accepted on",{exact:false}).waitFor();assert.equal(quoteAccepted,true);await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/account/request"&&r.ok()),page.getByRole("button",{name:"Request quote",exact:true}).click()]);await page.getByRole("button",{name:"Request quote",exact:true}).waitFor();assert.equal(orderRequests[0].credits,50);companyRole="support";await page.reload();await page.getByText("Contact your company billing contact to request additional credits.").waitFor();assert.equal(await page.getByRole("button",{name:"Request quote",exact:true}).count(),0);
  await page.goto(origin+"/#triage");
  failAI=true;
  await page.getByLabel("Describe your IT issue").fill("Synthetic Outlook failure");
@@ -98,7 +110,7 @@ try{
  assert.equal(await page.locator("#selfHelp").getAttribute("open"),"");
  await page.locator("#triageCreateTicket").click();
  await page.waitForURL("**/portal.html#log");
- assert.match(await page.locator("textarea").inputValue(),/AI unavailable; not diagnosed/);
+ assert.match(await page.locator("textarea").inputValue(),/AI unavailable; not diagnosed/);await page.getByText("Customer-reported draft; not diagnosed by AI.",{exact:false}).waitFor();await page.getByRole("button",{name:"Discard draft"}).click();assert.equal(await page.locator("textarea").inputValue(),"");
  staffAccount={id:"synthetic-engineer",name:"Synthetic Engineer",role:"engineer",mustChange:false,mfaEnabled:true};
  await page.goto(origin+"/staff.html");
  await page.getByRole("heading",{name:"Management overview"}).waitFor();await audit("engineer-overview");
@@ -115,6 +127,12 @@ try{
  await page.reload();
  await page.getByRole("heading",{name:"Set up authenticator MFA"}).waitFor();
  assert.equal(await page.getByRole("button",{name:"Staff accounts",exact:true}).count(),0);
+ staffAccount={id:"synthetic-admin",name:"Synthetic Admin",role:"admin",mustChange:false,mfaEnabled:true};await page.reload();
+ await page.getByRole("heading",{name:"Management overview"}).waitFor();await page.getByRole("button",{name:"Commercial & finance",exact:true}).click();
+ await page.getByText("Live reconciliation is locked.",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:"Reconcile payment",exact:true}).count(),0);
+ financeReleased=true;await page.getByRole("button",{name:"Commercial & finance",exact:true}).click();await page.getByRole("button",{name:"Reconcile payment",exact:true}).waitFor();
+ await page.getByLabel("Provider payment reference",{exact:true}).fill("123");await page.getByLabel("Independent statement amount (ZAR)").fill("50");await page.getByLabel("Independent statement reference",{exact:true}).fill("SYNTH-STMT");await page.getByLabel("I independently verified the provider payment and statement.").check();
+ await page.getByRole("button",{name:"Reconcile payment",exact:true}).click();await page.getByText("No payment records awaiting review.").waitFor();assert.equal(reconciliations.length,1);
  assert.deepEqual(errors,[]);
  await page.close();
  console.log("Synthetic browser smoke passed at width "+width+" ("+engine+")");
