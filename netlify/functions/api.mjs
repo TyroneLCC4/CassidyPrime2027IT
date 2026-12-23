@@ -208,13 +208,17 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       const result=await commercial.completeSandbox(meter.storeFor(req),n);
       diagnostic(result.ok?"ITN_VERIFIED_SUCCESS":"ITN_ORDER_RECONCILIATION_FAILED");return J(result,result.ok?200:409);
     }
-    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment","ai/account/report"].includes(r) && m === "POST")) {
+    if ((r === "ai/account" && m === "GET") || (["ai/account/request","ai/account/service","ai/account/checkout","ai/account/appointment","ai/account/report","ai/account/accept-quote"].includes(r) && m === "POST")) {
       if(!commercial.enabled()||!meter.enabled())return J({error:"Company AI accounts are not enabled yet."},503);
       if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       const store=meter.storeFor(req),a=await meter.access(store,req);
       if(!a?.company)return J({error:"Sign in with your company access credential."},401);
       if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a),sandboxEnabled:!!payfast.config(req),livePaymentsEnabled:!!livePayment.liveMerchantConfig(req,process.env)});
       const b=await body();
+      if(r==="ai/account/accept-quote"){
+        if(!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
+        const result=await commercial.acceptServiceQuote(store,a,b);return J(result,result.ok?200:409);
+      }
       if(r==="ai/account/checkout"){
         if(!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
         const live=livePayment.liveMerchantConfig(req,process.env);if(live){const result=await livePayment.beginLockedLiveCheckout({req,env:process.env,open:getStore,account:a,id:b.id,merchant:live});return J(result,result.ok?200:409);}
