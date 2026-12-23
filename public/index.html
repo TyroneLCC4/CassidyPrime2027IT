@@ -90,6 +90,7 @@ footer{background:#061127;color:#c3d0e5;padding:38px 0;font-size:13px}.footer-gr
 <footer><div class="container footer-grid"><div><div class="footer-brand">CASSIDY PRIME IT</div><div>Practical technology support for business.</div></div><div class="footer-links"><a href="#services">Services</a><a href="#packages">Managed IT</a><a href="/portal.html#log">Log a ticket</a><a href="/portal.html#track">Track a ticket</a><a href="/candidate-disclosures.html">Candidate disclosures</a></div><div>© <span id="year"></span> Cassidy Prime IT</div></div></footer>
 <script type="module">
 import { articles, relevantArticles } from "/support-knowledge.js";
+import {saveDraft,clearDraft} from "/triage-handoff.js";
 (()=>{
 const toggle=document.getElementById('menuToggle'),nav=document.getElementById('primaryNav');
 function close(){nav.classList.remove('open');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label','Open navigation menu');toggle.textContent='Menu ☰'}
@@ -135,7 +136,7 @@ function renderGuides(items){
   }
 }
 renderGuides(articles);
-reset.addEventListener('click',()=>{if(sending)return;messages.length=0;currentDraft=null;chat.replaceChildren();addMessage('assistant',"Hi, what isn't working? Tell me what is affected and any error message.");input.value='';errorBox.style.display='none';handoff.style.display='none';renderGuides(articles);selfHelp.open=false;input.focus()});
+reset.addEventListener('click',()=>{if(sending)return;messages.length=0;currentDraft=null;try{clearDraft(sessionStorage)}catch{}chat.replaceChildren();addMessage('assistant',"Hi, what isn't working? Tell me what is affected and any error message.");input.value='';errorBox.style.display='none';handoff.style.display='none';renderGuides(articles);selfHelp.open=false;input.focus()});
 
 function addMessage(role,text){
   const bubble=document.createElement('div');
@@ -167,7 +168,7 @@ async function sendMessage(){
     if(typeof data.reply!=='string'||!data.reply.trim())throw new Error('The AI assistant could not prepare a reply. Please try again.');
     messages.push({role:'assistant',content:data.reply});
     addMessage('assistant',data.reply);
-    currentDraft={title:data.ticketTitle||data.summary||'IT support request',description:data.ticketDescription||data.summary||text,category:data.category||'Endpoint / Hardware & OS',priority:data.suggestedPriority||'P3'};
+    currentDraft={source:'ai-assisted',title:data.ticketTitle||data.summary||'IT support request',description:data.ticketDescription||data.summary||text,category:data.category||'Endpoint / Hardware & OS',priority:data.suggestedPriority||'P3'};
     handoffText.textContent=data.status==='escalate'
       ?'The AI assistant recommends human follow-up'+(data.handoffReason?': '+data.handoffReason:'')+'. Create a ticket with the issue summary or speak directly to a support professional.'
       :data.status==='resolved'
@@ -182,7 +183,7 @@ async function sendMessage(){
     showError((err&&err.message?err.message:'AI support could not respond.')+' You can retry, use the non-AI self-help guides, or contact human support.');
     const matches=relevantArticles(text);
     renderGuides(matches.length?matches:articles);selfHelp.open=true;
-    currentDraft={title:'IT support request',description:'Customer-reported issue (AI unavailable; not diagnosed): '+text,category:matches[0]?.category||'Endpoint / Hardware & OS',priority:'P3'};
+    currentDraft={source:'customer-reported',title:'IT support request',description:'Customer-reported issue (AI unavailable; not diagnosed): '+text,category:matches[0]?.category||'Endpoint / Hardware & OS',priority:'P3'};
     handoffText.textContent='AI is unavailable. You can prepare a ticket containing your own description for a technician to review.';
     handoff.style.display='block';handoff.dataset.status='unavailable';
   }finally{
@@ -194,7 +195,7 @@ send.addEventListener('click',sendMessage);
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}});
 createTicket.addEventListener('click',()=>{
   if(!currentDraft)return;
-  try{sessionStorage.setItem('cpt.aiTriageDraft',JSON.stringify(currentDraft));window.location.href='/portal.html#log'}
+  try{saveDraft(sessionStorage,currentDraft);window.location.href='/portal.html#log'}
   catch{showError('Your browser could not prepare the ticket summary. Please open the support portal and copy the summary from the conversation.')}
 });
 })();
