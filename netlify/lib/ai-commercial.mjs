@@ -144,8 +144,9 @@ export async function linkTicket(store,b,now=new Date()){
   if(!validId(b.companyId)||!s.companies[b.companyId]||typeof b.ticketId!=="string"||b.ticketId.length>100)return fail("Unknown company or ticket.");
   s.ticketLinks??={};
   const previous=s.ticketLinks[b.ticketId];
-  if(b.unlink===true){if(previous?.companyId!==b.companyId)return fail("Link changed; refresh.");delete s.ticketLinks[b.ticketId];return {ok:true};}
+  if(b.unlink===true){if(previous?.companyId!==b.companyId)return fail("Link changed; refresh.");if(Object.values(s.orders).some(o=>o.sourceTicketId===b.ticketId&&o.state!=="cancelled"))return fail("Ticket has a non-cancelled service order; preserve the company link.");delete s.ticketLinks[b.ticketId];return {ok:true};}
   if(previous&&previous.companyId!==b.companyId)return fail("Ticket already linked to another company. Review and unlink first.");
+  if(previous?.companyId===b.companyId)return {ok:true,replay:true};
   s.ticketLinks[b.ticketId]={companyId:b.companyId,actor:clean(b.actor,150),at:now.toISOString()};return {ok:true};
  });
 }
