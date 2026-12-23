@@ -34,7 +34,9 @@ async function overview(me){
  const d=await call("commercial");
  tile("Commercial records",d.orders.length,"Quotes and orders",finance);
  tile("Sandbox payments","R "+(d.finance.sandboxPaidCents/100).toFixed(2),"Test payments only",finance);
- tile("Recorded contribution","R "+((d.sandboxCostReport?.recordedContributionCents||0)/100).toFixed(2),"Synthetic costs; may be incomplete",finance);
+ const contribution=d.sandboxCostReport?.recordedContributionCents;
+ tile("Recorded contribution",Number.isFinite(contribution)?"R "+(contribution/100).toFixed(2):"Not recorded","Synthetic costs; may be incomplete",finance);
+ if(me.role==="admin")tile("Payment review",(d.paymentReview||[]).length,"Pending provider verification or statement reconciliation",finance);
  }
 }
 
@@ -74,7 +76,7 @@ async function tickets(me){
  root.append(card)}
 }
 async function finance(){
- const d=await call("commercial");show(h("h2",{},"Commercial records"),button("Back",boot),h("p",{},"Verified receipts: R "+(d.revenueCents/100).toFixed(2)));
+ const d=await call("commercial");show(h("h2",{},"Commercial records"),button("Back",boot),h("p",{},"Verified receipts · "+d.period+" (UTC): R "+(d.revenueCents/100).toFixed(2)));
  root.append(h("p",{},"Sandbox payments (not revenue): R "+((d.orders||[]).filter(o=>o.state==="sandbox_paid").reduce((n,o)=>n+(o.amountCents||0),0)/100).toFixed(2)),h("p",{},"Sandbox statements only — not tax invoices."));
 
  const companyName=field("Company name"),plan=h("select",{"aria-label":"Company plan"},...["payg","standalone","essential","professional","managed"].map(x=>h("option",{value:x},x)));
@@ -84,7 +86,25 @@ async function finance(){
  const period=field("Verified cost month (YYYY-MM)"),costAmount=field("Verified AI cost (ZAR)","number"),costRef=field("Reconciliation reference"),verified=h("input",{type:"checkbox"});period.input.value=d.period;
  root.append(h("section",{class:"card"},h("h3",{},"Verified monthly AI cost"),h("p",{},d.verifiedCostCents===null?"Not recorded":"R "+(d.verifiedCostCents/100).toFixed(2)),period.node,costAmount.node,costRef.node,h("label",{},verified," Independently verified"),button("Record verified cost",async()=>{if(!verified.checked||!costAmount.input.value.trim())throw Error("Verification and amount required.");await call("commercial",{action:"cost",period:period.input.value,amountCents:Math.round(Number(costAmount.input.value)*100),reference:costRef.input.value,verified:true});await finance()})));
  const tid=field("Ticket ID"),cid=field("Company ID");root.append(h("section",{class:"card"},h("h3",{},"Company ticket links"),tid.node,cid.node,button("Link ticket",async()=>{await call("commercial",{action:"linkTicket",ticketId:tid.input.value,companyId:cid.input.value});await finance()}),button("Unlink ticket",async()=>{await call("commercial",{action:"linkTicket",ticketId:tid.input.value,companyId:cid.input.value,unlink:true});await finance()})));
- const money=n=>"R "+(n/100).toFixed(2);if(d.finance){const f=d.finance;root.append(h("section",{class:"card"},h("h3",{},"Financial overview · all orders"),h("p",{},"Open quotations (not receivables): "+money(f.quotedCents)),h("p",{},"Sandbox payments: "+money(f.sandboxPaidCents)),h("p",{},"Sandbox statements: "+money(f.sandboxStatementCents)),h("p",{},"Pending requests: "+f.pendingRequests),h("p",{},"Recorded service minutes: "+f.recordedMinutes)))}
+ const money=n=>Number.isFinite(n)?"R "+(n/100).toFixed(2):"Not recorded";
+ if(session?.role==="admin"){
+ const queue=h("section",{class:"card"},h("h3",{},"Live payment review"),h("p",{},d.livePaymentsEnabled===true&&d.commercialPublicationEnabled===true?"Reconcile verified provider payments against an independent statement.":"Live reconciliation is locked. No real payment action is available."));
+ for(const p of d.paymentReview||[]){
+ const card=h("section",{class:"card"},h("h4",{},p.id+" · "+p.state),h("p",{},money(p.amountCents)+" · "+(Number.isFinite(p.ageHours)?p.ageHours+" hours old":"Age unavailable")));
+ if(p.state==="live_pending")card.append(h("p",{},"Verify the payment with the provider before retrying. Do not mark it paid manually."));
+ if(p.state==="live_paid"){
+ const order=d.orders.find(o=>o.id===p.id);
+ if(order?.kind==="service"&&order.serviceQuote?.accepted!==true)card.append(h("p",{},"Quotation acceptance requires review; retain the payment evidence and do not release the service."));
+ else if(d.livePaymentsEnabled===true&&d.commercialPublicationEnabled===true){
+ const ref=field("Provider payment reference"),amount=field("Independent statement amount (ZAR)","number"),statement=field("Independent statement reference"),verified=h("input",{type:"checkbox"});amount.input.min="0";amount.input.step="0.01";
+ card.append(h("p",{},"Expected provider reference: "+(p.liveReference||"Unavailable")),ref.node,amount.node,statement.node,h("label",{},verified," I independently verified the provider payment and statement."),button("Reconcile payment",async()=>{const cents=Math.round(Number(amount.input.value)*100);if(!verified.checked||!amount.input.value.trim()||!Number.isSafeInteger(cents)||cents!==p.amountCents||ref.input.value.trim()!==p.liveReference||!statement.input.value.trim())throw Error("Independent reference and amount must match the payment record.");await call("commercial",{action:"reconcileLive",id:p.id,reference:ref.input.value.trim(),amountCents:cents,statementReference:statement.input.value.trim(),verified:true});await finance()}));
+ }
+ }
+ queue.append(card);
+ }
+ if(!(d.paymentReview||[]).length)queue.append(h("p",{},"No payment records awaiting review."));root.append(queue);
+ }
+ if(d.finance){const f=d.finance;root.append(h("section",{class:"card"},h("h3",{},"Financial overview · all orders"),h("p",{},"Open quotations (not receivables): "+money(f.quotedCents)),h("p",{},"Sandbox payments: "+money(f.sandboxPaidCents)),h("p",{},"Sandbox statements: "+money(f.sandboxStatementCents)),h("p",{},"Pending requests: "+f.pendingRequests),h("p",{},"Recorded service minutes: "+f.recordedMinutes)))}
  if(d.sandboxCostReport){const r=d.sandboxCostReport,ref=field("Unique synthetic cost reference"),note=field("Overhead description"),amount=field("Overhead amount (R)","number");root.append(h("section",{class:"card"},h("h3",{},"Sandbox cost accounting · all time"),h("p",{},"Recorded job contribution (incomplete costs possible): "+money(r.recordedContributionCents)),h("p",{},"Jobs without labour cost: "+r.uncostedJobs),h("p",{},"Recorded overhead: "+money(r.overheadCents)),ref.node,note.node,amount.node,button("Record synthetic overhead",async()=>{if(!amount.input.value.trim())throw Error("Enter amount.");await call("commercial",{action:"sandboxCost",kind:"overhead",reference:ref.input.value,note:note.input.value,amountCents:Math.round(Number(amount.input.value)*100)});await finance()}),...r.entries.map(e=>h("p",{},e.reference+" · "+e.kind+" · "+money(e.amountCents)+" · "+e.note))))}
  for(const o of d.orders||[]){const card=h("section",{class:"card"},h("h3",{},o.id+" · "+o.kind),h("p",{},o.state+" · "+(o.summary||"")),h("p",{},"Quoted: R "+((o.amountCents||0)/100).toFixed(2)));
  if(Number.isInteger(o.estimate?.amountCents)){card.append(h("p",{},"Estimated labour: R "+(o.estimate.amountCents/100).toFixed(2)));if(Number.isInteger(o.amountCents))card.append(h("p",{},"Quote difference: R "+((o.amountCents-o.estimate.amountCents)/100).toFixed(2)+" · "+(o.varianceReason||(o.amountCents===o.estimate.amountCents?"No difference":"Historical quote — explanation not recorded"))))}
@@ -97,7 +117,8 @@ async function finance(){
  if(o.state==="requested"&&o.kind==="service"){const amount=field("Agreed amount (ZAR)","number"),scope=field("Agreed scope"),reason=field("Reason for estimate difference (if applicable)");if(Number.isInteger(o.estimate?.amountCents))amount.input.value=(o.estimate.amountCents/100).toFixed(2);card.append(amount.node,scope.node,reason.node,button("Issue quotation",async()=>{await call("commercial",{action:"quoteService",id:o.id,amountCents:Math.round(Number(amount.input.value)*100),scope:scope.input.value,varianceReason:reason.input.value});await finance()}))}
  if(o.state==="requested"&&o.kind!=="service"){const credits=field("Quoted credits","number"),amount=field("Quote amount (ZAR)","number");card.append(credits.node,amount.node,button("Quote AI credits",async()=>{await call("commercial",{action:"quote",id:o.id,credits:Number(credits.input.value),amountCents:Math.round(Number(amount.input.value)*100)});await finance()}))}
  if(o.kind==="service"&&o.state==="quoted")card.append(h("p",{},o.serviceQuote?.accepted?"Customer quotation acceptance recorded.":"Awaiting valid customer quotation acceptance."));
- if(o.state==="quoted"&&(o.kind!=="service"||o.serviceQuote?.accepted===true)){const ref=field("External payment reference"),verified=h("input",{type:"checkbox"}),amount=field("Independently verified payment amount (ZAR)","number");amount.input.min="0";amount.input.step="0.01";card.append(ref.node,...(o.kind==="service"?[amount.node]:[]),h("label",{},verified," Payment independently verified"),button("Confirm verified payment",async()=>{if(!verified.checked)throw Error("Independent payment verification required.");const cents=Math.round(Number(amount.input.value)*100);if(o.kind==="service"&&(!amount.input.value.trim()||!Number.isSafeInteger(cents)||cents!==o.amountCents))throw Error("Verified amount must match the accepted quotation.");await call("commercial",{action:"confirm",id:o.id,reference:ref.input.value,verified:true,...(o.kind==="service"?{amountCents:cents}:{})});await finance()}))}
+ if(o.state==="quoted"&&d.commercialPublicationEnabled!==true)card.append(h("p",{},"Payment confirmation is locked pending commercial publication approval."));
+ if(d.commercialPublicationEnabled===true&&o.state==="quoted"&&(o.kind!=="service"||o.serviceQuote?.accepted===true)){const ref=field("External payment reference"),verified=h("input",{type:"checkbox"}),amount=field("Independently verified payment amount (ZAR)","number");amount.input.min="0";amount.input.step="0.01";card.append(ref.node,...(o.kind==="service"?[amount.node]:[]),h("label",{},verified," Payment independently verified"),button("Confirm verified payment",async()=>{if(!verified.checked)throw Error("Independent payment verification required.");const cents=Math.round(Number(amount.input.value)*100);if(o.kind==="service"&&(!amount.input.value.trim()||!Number.isSafeInteger(cents)||cents!==o.amountCents))throw Error("Verified amount must match the accepted quotation.");await call("commercial",{action:"confirm",id:o.id,reference:ref.input.value,verified:true,...(o.kind==="service"?{amountCents:cents}:{})});await finance()}))}
  if(["requested","quoted"].includes(o.state))card.append(button("Cancel pending request",async()=>{await call("commercial",{action:"cancel",id:o.id});await finance()}));
  root.append(card)}
 }
