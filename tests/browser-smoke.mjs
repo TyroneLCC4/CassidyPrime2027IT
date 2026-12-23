@@ -6,10 +6,10 @@ import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url),axePath=require.resolve("axe-core/axe.min.js");
 const auditFailures=[];
-import {resolve,extname} from "node:path";
+import {resolve,extname,relative,isAbsolute,sep} from "node:path";
 const root=resolve("public"),server=createServer(async(req,res)=>{
  try{const path=resolve(root,"."+new URL(req.url,"http://localhost").pathname.replace(/^\/$/,"/index.html"));
- if(!path.startsWith(root+"/")){res.writeHead(403).end();return}
+ const rel=relative(root,path);if(!rel||rel===".."||rel.startsWith(".."+sep)||isAbsolute(rel)){res.writeHead(403).end();return}
  const types={".html":"text/html",".js":"text/javascript",".css":"text/css",".png":"image/png",".svg":"image/svg+xml"};
  res.setHeader("Content-Type",types[extname(path)]||"application/octet-stream");res.end(await readFile(path));
  }catch{res.writeHead(404).end()}
