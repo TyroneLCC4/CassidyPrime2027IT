@@ -1,4 +1,5 @@
 import * as schedule from "./schedule.mjs";
+import {serviceQuoteSnapshot,serviceQuoteVersion,serviceQuoteAccepted,serviceQuoteView,servicePaymentPermitted} from "./service-quote.mjs";
 import { AI_PRICES, estimateSupport } from "./pricing.mjs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 const key="commercial/registry-v1",month=d=>d.toISOString().slice(0,7);
@@ -14,7 +15,7 @@ async function read(store){return await store.get(key,{type:"json",consistency:"
 async function change(store,fn){
  for(let i=0;i<8;i++){
   const prev=await store.getWithMetadata(key,{type:"json",consistency:"strong"}),s=prev?.data||blank();
-  const result=fn(s);if(!result.ok)return result;
+  const result=fn(s);if(!result.ok||result.replay)return result;
   const r=await store.set(key,JSON.stringify(s),prev?{onlyIfMatch:prev.etag}:{onlyIfNew:true});
   if(r?.modified===true)return result;
   if(r?.modified!==false)throw Error("Atomic account storage unavailable");
@@ -62,6 +63,8 @@ export async function confirmOrder(store,b,now=new Date()){
  if(!validId(b.id)||!safeRef(b.reference)||b.verified!==true)return fail("Confirm that the external payment was independently verified and enter its reference.");
  const reference=b.reference.toUpperCase();
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.state!=="quoted"||!active(s,o.companyId))return fail("Only an active quoted request can be confirmed.");
+ if(!servicePaymentPermitted(o))return fail("Customer acceptance of the exact service quote is required.");
+ if(o.kind==="service"&&b.amountCents!==o.amountCents)return fail("Verified payment amount must match the accepted quotation.");
  if(Object.values(s.orders).some(x=>x.reference===reference||x.liveReference===reference))return fail("Payment reference already used.");
  const period=month(now),total=Object.values(s.orders).filter(x=>x.companyId===o.companyId&&x.kind!=="service"&&x.state==="confirmed"&&x.period===period).reduce((n,x)=>n+x.credits,0);
  if(o.kind!=="service"&&total+o.credits>100000)return fail("Monthly pilot credit capacity reached.");
@@ -74,7 +77,7 @@ export async function recordCost(store,b){
 }
 export async function clientView(store,a){
  if(!a?.company)return null;const s=await read(store);
- return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({job,...o})=>({...Object.fromEntries(["id","kind","serviceType","summary","state","credits","requestedCredits","amountCents","currency","estimate","preferredAt","scope","fulfilment","period","created"].filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]])),job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
+ return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({job,...o})=>({...Object.fromEntries(["id","kind","serviceType","summary","state","credits","requestedCredits","amountCents","currency","estimate","preferredAt","scope","fulfilment","period","created"].filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]])),serviceQuote:o.kind==="service"?serviceQuoteView(o):null,job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
 }
 export async function adminView(store,now=new Date()){
  const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
@@ -102,6 +105,19 @@ export async function quoteService(store,b,now=new Date()){
  if(Number.isInteger(o.estimate?.amountCents)&&o.estimate.amountCents!==b.amountCents&&!varianceReason)return fail("Explain the difference between estimated labour and the agreed quotation.");
  Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150),...(varianceReason?{varianceReason}:{})});return {ok:true,order:o}});
 }
+// Only an authenticated current billing member may accept an exact quotation.
+export async function acceptServiceQuote(store,a,b,now=new Date()){
+ if(!a?.company||a.member?.role!=="billing"||!validId(b?.id)||typeof b.version!=="string"||! /^[a-f0-9]{64}$/.test(b.version)||b.accepted!==true)return fail("Review and explicitly accept the service quotation.");
+ return change(store,s=>{
+ const o=s.orders[b.id],m=s.members[a.member.id],c=s.companies[a.company.id];
+ if(!o||!c||c.suspended||!m||m.revoked!==false||m.role!=="billing"||m.companyId!==c.id||!(Date.parse(m.expires)>now.getTime())||o.companyId!==c.id||o.kind!=="service"||o.state!=="quoted")return fail("Service quotation unavailable.");
+ const snapshot=serviceQuoteSnapshot(o),version=serviceQuoteVersion(o);
+ if(!snapshot||version!==b.version||now.getTime()<Date.parse(snapshot.quotedAt))return fail("Quotation has changed or is incomplete; refresh before accepting.");
+ if(o.quoteAcceptance)return serviceQuoteAccepted(o)?{ok:true,replay:true,serviceQuote:serviceQuoteView(o)}:fail("Quotation acceptance evidence requires review.");
+ o.quoteAcceptance={version,snapshot,memberId:m.id,acceptedAt:now.toISOString()};
+ return {ok:true,serviceQuote:serviceQuoteView(o)};
+ });
+}
 export async function fulfilService(store,b){
  return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="confirmed")return fail("Only confirmed services can be updated.");
  const allowed={"awaiting scheduling":"scheduled",scheduled:"completed"};if(allowed[o.fulfilment]!==b.fulfilment)return fail("Invalid fulfilment transition.");
@@ -110,6 +126,8 @@ export async function fulfilService(store,b){
 export async function beginSandbox(store,a,b){
  return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];
  if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||!o||o.companyId!==a.company.id||o.state!=="quoted"||!integer(o.amountCents,o.kind==="service"?500:5000,100000000))return fail("Only your own eligible quoted order can be tested (AI minimum R50; service minimum R5).");
+ if(!servicePaymentPermitted(o))return fail("Customer acceptance of the exact service quote is required.");
+ const m=s.members[a.member.id];if(!m||m.revoked!==false||m.role!=="billing"||m.companyId!==o.companyId||!(Date.parse(m.expires)>Date.now()))return fail("Account inactive.");
  o.state="sandbox_pending";o.sandboxStartedAt=new Date().toISOString();return {ok:true,order:o}});
 }
 export async function completeSandbox(store,notice){
