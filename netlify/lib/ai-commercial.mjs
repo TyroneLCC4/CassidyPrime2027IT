@@ -86,7 +86,7 @@ export async function adminView(store,now=new Date()){
  const cost=s.costs[period]?.amountCents??null;
  const sum=(rows)=>rows.reduce((n,o)=>n+(Number.isInteger(o.amountCents)?o.amountCents:0),0);
  const finance={quotedCents:sum(orders.filter(o=>o.state==="quoted")),sandboxPaidCents:sum(orders.filter(o=>o.state==="sandbox_paid")),sandboxStatementCents:orders.reduce((n,o)=>n+(o.sandboxStatement?.amountCents||0),0),pendingRequests:orders.filter(o=>o.state==="requested").length,recordedMinutes:orders.filter(o=>o.kind==="service").reduce((n,o)=>n+(o.job?.entries||[]).reduce((m,e)=>m+(Number.isInteger(e.minutes)?e.minutes:0),0),0)};
- return {sandboxCostReport:sandboxCostReport(s),finance,ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders,revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
+ return {sandboxCostReport:sandboxCostReport(s),finance,ticketLinks:s.ticketLinks||{},period,companies:Object.values(s.companies),members:Object.values(s.members).map(({digest,...m})=>m),orders:orders.map(o=>({...o,serviceQuote:o.kind==="service"?serviceQuoteView(o):null})),revenueCents,creditReceiptsCents,serviceReceiptsCents,verifiedCostCents:cost,contributionCents:cost===null?null:creditReceiptsCents-cost,paymentCollectionEnabled:false};
 }
 
 export async function requestService(store,a,b,now=new Date()){
@@ -123,12 +123,12 @@ export async function fulfilService(store,b){
  const allowed={"awaiting scheduling":"scheduled",scheduled:"completed"};if(allowed[o.fulfilment]!==b.fulfilment)return fail("Invalid fulfilment transition.");
  o.fulfilment=b.fulfilment;o.fulfilmentBy=clean(b.actor,150);return {ok:true}});
 }
-export async function beginSandbox(store,a,b){
+export async function beginSandbox(store,a,b,now=new Date()){
  return change(store,s=>{const o=validId(b.id)&&s.orders[b.id];
  if(!a?.company||a.member.role!=="billing"||!active(s,a.company.id)||!o||o.companyId!==a.company.id||o.state!=="quoted"||!integer(o.amountCents,o.kind==="service"?500:5000,100000000))return fail("Only your own eligible quoted order can be tested (AI minimum R50; service minimum R5).");
  if(!servicePaymentPermitted(o))return fail("Customer acceptance of the exact service quote is required.");
- const m=s.members[a.member.id];if(!m||m.revoked!==false||m.role!=="billing"||m.companyId!==o.companyId||!(Date.parse(m.expires)>Date.now()))return fail("Account inactive.");
- o.state="sandbox_pending";o.sandboxStartedAt=new Date().toISOString();return {ok:true,order:o}});
+ const m=s.members[a.member.id];if(!m||m.revoked!==false||m.role!=="billing"||m.companyId!==o.companyId||!(Date.parse(m.expires)>now.getTime()))return fail("Account inactive.");
+ o.state="sandbox_pending";o.sandboxStartedAt=now.toISOString();return {ok:true,order:o}});
 }
 export async function completeSandbox(store,notice){
  return change(store,s=>{const o=validId(notice.id)&&s.orders[notice.id];
