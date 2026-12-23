@@ -77,7 +77,7 @@ export async function recordCost(store,b){
 }
 export async function clientView(store,a){
  if(!a?.company)return null;const s=await read(store);
- return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({job,...o})=>({...Object.fromEntries(["id","kind","serviceType","summary","state","credits","requestedCredits","amountCents","currency","estimate","preferredAt","scope","fulfilment","period","created"].filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]])),serviceQuote:o.kind==="service"?serviceQuoteView(o):null,job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
+ return {company:a.company,member:a.member,orders:a.member.role!=="billing"?[]:Object.values(s.orders).filter(x=>x.companyId===a.company.id).map(({job,...o})=>({...Object.fromEntries(["id","kind","serviceType","summary","state","credits","requestedCredits","amountCents","currency","estimate","preferredAt","scope","fulfilment","period","created"].filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]])),serviceQuote:o.kind==="service"?serviceQuoteView(o):null,sourceTicketId:o.sourceTicketId&&s.ticketLinks?.[o.sourceTicketId]?.companyId===o.companyId?o.sourceTicketId:null,job:job?{engineer:job.engineer,start:job.start,end:job.end,state:job.state,sandbox:job.sandbox,report:job.report?{summary:job.report.summary,outcome:job.report.outcome,minutes:job.report.minutes,issuedAt:job.report.issuedAt,response:job.report.response?{decision:job.report.response.decision,at:job.report.response.at}:null}:null}:null}))};
 }
 export async function adminView(store,now=new Date()){
  const s=await read(store),period=month(now),orders=Object.values(s.orders),revenueCents=orders.filter(o=>o.period===period&&o.state==="confirmed").reduce((n,o)=>n+o.amountCents,0);
@@ -103,7 +103,7 @@ export async function quoteService(store,b,now=new Date()){
  return change(store,s=>{const o=s.orders[b.id];if(!o||o.kind!=="service"||o.state!=="requested"||!active(s,o.companyId))return fail("Service request unavailable.");
  const varianceReason=clean(b.varianceReason,500);
  if(Number.isInteger(o.estimate?.amountCents)&&o.estimate.amountCents!==b.amountCents&&!varianceReason)return fail("Explain the difference between estimated labour and the agreed quotation.");
- Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150),...(varianceReason?{varianceReason}:{})});return {ok:true,order:o}});
+ Object.assign(o,{state:"quoted",scope,amountCents:b.amountCents,currency:"ZAR",quotedAt:now.toISOString(),quotedBy:clean(b.actor,150),quoteAcceptanceRequired:true,...(varianceReason?{varianceReason}:{})});return {ok:true,order:o}});
 }
 // Only an authenticated current billing member may accept an exact quotation.
 export async function acceptServiceQuote(store,a,b,now=new Date()){
@@ -111,6 +111,7 @@ export async function acceptServiceQuote(store,a,b,now=new Date()){
  return change(store,s=>{
  const o=s.orders[b.id],m=s.members[a.member.id],c=s.companies[a.company.id];
  if(!o||!c||c.suspended||!m||m.revoked!==false||m.role!=="billing"||m.companyId!==c.id||!(Date.parse(m.expires)>now.getTime())||o.companyId!==c.id||o.kind!=="service"||o.state!=="quoted")return fail("Service quotation unavailable.");
+ if(o.sourceTicketId&&s.ticketLinks?.[o.sourceTicketId]?.companyId!==o.companyId)return fail("Linked ticket requires company ownership review.");
  const snapshot=serviceQuoteSnapshot(o),version=serviceQuoteVersion(o);
  if(!snapshot||version!==b.version||now.getTime()<Date.parse(snapshot.quotedAt))return fail("Quotation has changed or is incomplete; refresh before accepting.");
  if(o.quoteAcceptance)return serviceQuoteAccepted(o)?{ok:true,replay:true,serviceQuote:serviceQuoteView(o)}:fail("Quotation acceptance evidence requires review.");
@@ -177,6 +178,7 @@ export async function staffJobAction(store,me,b,engineer,now=new Date()){
  return change(store,s=>{
  const o=validId(b.id)&&s.orders[b.id];
  if(!o||o.kind!=="service"||!active(s,o.companyId)||!["confirmed","sandbox_paid"].includes(o.state))return fail("Job unavailable.");
+ if((o.quoteAcceptanceRequired===true||o.quoteAcceptance)&&!serviceQuoteAccepted(o))return fail("Service quote acceptance evidence requires review.");
  const j=o.job;
  if(b.step==="linkLegacy"){
  if(!["admin","manager"].includes(me.role)||!engineer||!j||j.staffId||j.state!=="completed"||!clean(b.reason,300))return fail("Only completed legacy jobs can be linked with a reason.");
