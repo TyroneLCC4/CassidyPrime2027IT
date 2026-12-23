@@ -61,7 +61,7 @@ export async function handleTriage(req,{enabled=false,providerKey="",readPolicy,
       const policy=readPolicy(),store=openStore(req),account=await meter.access(store,req);
       if(!account)return J({error:"Your access pass is invalid or expired. Sign out of paid access to use free support.",code:"AI_ACCESS"},401);
       const payload={model:policy.model,store:false,instructions:TRIAGE_INSTRUCTIONS+guideContext(messages),input:messages,max_output_tokens:700,text:{format:{type:"json_schema",name:"cassidy_prime_triage",strict:true,schema:TRIAGE_SCHEMA}}};
-      const reservation=await meter.reserve(store,account,meter.estimatedMicros(policy.model,payload,policy));
+      const reservation=await meter.reserve(store,account,meter.estimatedMicros(policy.model,payload,policy),new Date(),policy);
       if(!reservation.ok)return J({error:reservation.code==="AI_ALLOWANCE"?"Your AI request allowance has been reached. Request additional access or contact human support.":reservation.code==="AI_RATE"?"AI support has reached its short-term request limit. Try again later or contact human support.":"AI capacity has reached its configured limit. Please contact human support.",code:reservation.code,remaining:reservation.remaining},429);
       const restore=async()=>{try{await meter.releaseAllowance(store,reservation)}catch{console.error("AI allowance restoration failed")}};
       let providerResponse;
