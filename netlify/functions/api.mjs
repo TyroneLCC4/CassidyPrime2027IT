@@ -148,7 +148,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       if(r==="staff/commercial"&&["admin","commercial"].includes(me.role)){
         if(!commercial.enabled()||!meter.enabled())return J({error:"Commercial pilot disabled."},503);
         const cs=meter.storeFor(req);
-        if(m==="GET"){const view=await commercial.adminView(cs);return J({...view,livePaymentsEnabled:livePayment.productionPaymentEnabled(req,process.env),paymentReview:me.role==="admin"?livePayment.paymentReviewQueue(await cs.get("commercial/registry-v1",{type:"json",consistency:"strong"})):[]});}
+        if(m==="GET"){const view=await commercial.adminView(cs);return J({...view,commercialPublicationEnabled:commercialPublicationEnabled(),livePaymentsEnabled:livePayment.productionPaymentEnabled(req,process.env),paymentReview:me.role==="admin"?livePayment.paymentReviewQueue(await cs.get("commercial/registry-v1",{type:"json",consistency:"strong"})):[]});}
         if(m==="POST"){const b=await body();b.actor=me.id;
           if(b.action==="linkTicket"){if(typeof b.ticketId!=="string"||!/^CPT-[A-Za-z0-9-]+$/.test(b.ticketId)||!await getTicket(b.ticketId))return J({error:"Ticket not found."},404);const result=await commercial.linkTicket(cs,b);if(result.ok)await audit(me.id,b.unlink===true?"crm.unlink":"crm.link",b.ticketId,b.companyId);return J(result,result.ok?200:400);}
           if(["confirm","reconcileLive"].includes(b.action)&&!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
@@ -213,7 +213,7 @@ const getTicket = async id => T().get(clip(id, 30).toUpperCase(), { type: "json"
       if(m==="POST"&&!meter.originOK(req))return J({error:"Invalid origin."},403);
       const store=meter.storeFor(req),a=await meter.access(store,req);
       if(!a?.company)return J({error:"Sign in with your company access credential."},401);
-      if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a),sandboxEnabled:!!payfast.config(req),livePaymentsEnabled:!!livePayment.liveMerchantConfig(req,process.env)});
+      if(m==="GET")return J({...await commercial.clientView(store,a),allowance:await meter.status(store,a),commercialPublicationEnabled:commercialPublicationEnabled(),sandboxEnabled:!!payfast.config(req),livePaymentsEnabled:!!livePayment.liveMerchantConfig(req,process.env)});
       const b=await body();
       if(r==="ai/account/accept-quote"){
         if(!commercialPublicationEnabled())return J({error:"Commercial publication approval required."},503);
