@@ -1,4 +1,5 @@
 import {productionIdentity} from "./production-policy.mjs";
+import {servicePaymentPermitted} from "./service-quote.mjs";
 import {lookup} from "node:dns/promises";
 import {isIP,BlockList} from "node:net";
 import {parseNotification,paramString,signature} from "./payfast.mjs";
@@ -34,6 +35,7 @@ function start(s,a,id,now){
  if(typeof id!=="string"||!/^[a-f0-9]{24}$/.test(id))return {ok:false};
  const o=s.orders[id],member=s.members[a?.member?.id],company=s.companies[a?.company?.id];
  if(!o||!member||member.revoked!==false||member.role!=="billing"||member.companyId!==company?.id||company.suspended||!(Date.parse(member.expires)>now.getTime())||o.companyId!==company.id||!["credits","service"].includes(o.kind)||o.currency!=="ZAR"||!Number.isSafeInteger(o.amountCents)||o.amountCents<(o.kind==="service"?500:5000)||o.amountCents>100000000||o.state!=="quoted")return {ok:false};
+ if(!servicePaymentPermitted(o))return {ok:false};
  if(o.kind==="credits"&&(!Number.isSafeInteger(o.credits)||o.credits<1||o.credits>10000))return {ok:false};
  if(o.state==="quoted"){o.state="live_pending";o.liveStartedAt=now.toISOString()}
  return {ok:true,order:o};
@@ -85,6 +87,7 @@ function review(s,actor,b,now){
  if(!o||o.method!=="payfast-live"||o.liveReference!==b.reference||o.amountCents!==b.amountCents||o.currency!=="ZAR")return {ok:false};
  if(o.state==="confirmed")return {ok:o.reconciliation?.statementReference===statement,replay:true};
  if(o.state!=="live_paid"||o.reconciliationRequired!==true||!s.companies[o.companyId]||s.companies[o.companyId].suspended||!["credits","service"].includes(o.kind))return {ok:false};
+ if(!servicePaymentPermitted(o))return {ok:false};
  if(Object.values(s.orders).some(x=>x.id!==o.id&&(x.reference===b.reference||x.liveReference===b.reference||x.reconciliation?.statementReference===statement)))return {ok:false};
  const period=now.toISOString().slice(0,7);
  // No silent expiry extension: cross-month credit payments need commercial review.
