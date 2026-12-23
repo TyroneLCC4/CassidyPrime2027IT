@@ -77,12 +77,25 @@ try{
  await page.getByRole("button",{name:"Log a ticket",exact:true}).click();
  assert.equal(new URL(page.url()).hash,"#log");
  await page.goto(origin+"/");await audit("homepage");await measure("homepage");
- // WebKit's default keyboard navigation skips links with plain Tab; Alt+Tab
- // traverses the full link/control order (Playwright upstream issue #5609).
- // Keep genuine sequential keyboard navigation and all focus assertions.
- const forwardKey=engine==="webkit"?"Alt+Tab":"Tab";
+ // WebKit's link-tabbing preference is platform-dependent. Alt+Tab reverses
+ // that preference (Playwright issue #5609); on a platform that already tabs
+ // to links, Alt+Tab can instead skip them. Always test plain Tab first.
+ // If necessary, retry on a fresh document with the alternate keyboard key.
+ // Never programmatically focus the skip link, traverse past preceding
+ // controls, or accept the menu as a substitute for the first tab stop.
+ const firstFocus=()=>page.evaluate(()=>({isSkip:document.activeElement===document.querySelector(".skip-link"),tag:document.activeElement?.tagName,id:document.activeElement?.id,text:document.activeElement?.textContent.trim().slice(0,80)}));
+ let forwardKey="Tab";
  await page.keyboard.press(forwardKey);
- assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),"Skip to main content",engine+" must reach the skip link with "+forwardKey);
+ const plain=await firstFocus();
+ let focused=plain;
+ if(engine==="webkit"&&!plain.isSkip){
+   await page.goto(origin+"/?keyboard=alternate");
+   forwardKey="Alt+Tab";
+   await page.keyboard.press(forwardKey);
+   focused=await firstFocus();
+ }
+ assert.equal(focused.isSkip,true,engine+" must reach the skip link as the first keyboard stop; "+JSON.stringify({plain,alternate:forwardKey==="Alt+Tab"?focused:null}));
+ console.log("Keyboard skip-link first stop: "+engine+" "+width+" with "+forwardKey);
  assert.equal(await page.locator(".skip-link").evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&r.right<=innerWidth}),true,"Focused skip link must be visible");
  await page.keyboard.press("Enter");assert.equal(await page.evaluate(()=>document.activeElement?.id),"top","Skip link must move keyboard focus to main content");
  const menu=page.locator("#menuToggle");if(await menu.isVisible()){await menu.click();assert.equal(await menu.getAttribute("aria-expanded"),"true");await page.keyboard.press("Escape");assert.equal(await menu.getAttribute("aria-expanded"),"false");assert.equal(await menu.evaluate(e=>document.activeElement===e),true)}
